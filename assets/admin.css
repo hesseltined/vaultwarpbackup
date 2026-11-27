@@ -1,0 +1,39 @@
+/**
+ * Purpose: Layout for the Holdfast tools screen.
+ * Author: Doug Hesseltine
+ * Created: 2026-11-26
+ * Modified: 2026-11-26
+ * Version: 1.0.0
+ */
+
+.holdfast-wrap {
+    max-width: 920px;
+}
+
+.holdfast-card {
+    background: #fff;
+    border: 1px solid #dcdcde;
+    padding: 16px 18px;
+    margin: 16px 0;
+}
+
+.holdfast-card h2,
+.holdfast-card h3 {
+    margin-top: 0;
+}
+
+.holdfast-log {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: #f6f7f7;
+    padding: 12px;
+    max-height: 240px;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+.holdfast-warn {
+    border-left: 4px solid #8a4b08;
+    background: #fcf9f4;
+    padding: 8px 12px;
+}
