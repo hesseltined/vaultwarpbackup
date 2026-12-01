@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-01
- * Version: 1.4.4
+ * Version: 1.4.5
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -54,6 +54,11 @@ vault_warp_test('dump header set allowed', vault_warp_sql_allowed('SET foreign_k
 vault_warp_test('create table allowed', vault_warp_sql_allowed("CREATE TABLE `wp_posts` (\n  `ID` bigint(20) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", 'wp_'));
 vault_warp_test('insert allowed', vault_warp_sql_allowed("INSERT INTO `wp_options` (`option_id`,`option_name`) VALUES ('1','x; DROP DATABASE y')", 'wp_'));
 vault_warp_test('other prefix refused', !vault_warp_sql_allowed('DROP TABLE IF EXISTS `other_users`', 'wp_'));
+vault_warp_test('prefix from core table', vault_warp_prefix_from_table('abc_posts') === 'abc_');
+$retarget = vault_warp_sql_retarget("INSERT INTO `abc_options` (`option_name`,`option_value`) VALUES ('abc_user_roles','s:14:\"abc_user_roles\";')", 'abc_', 'wp_');
+vault_warp_test('prefix rewrite table and role key', $retarget === "INSERT INTO `wp_options` (`option_name`,`option_value`) VALUES ('wp_user_roles','s:13:\"wp_user_roles\";')");
+vault_warp_test('prefix rewrite leaves other text', vault_warp_sql_retarget("INSERT INTO `abc_posts` (`post_content`) VALUES ('see abc_posts')", 'abc_', 'wp_') === "INSERT INTO `wp_posts` (`post_content`) VALUES ('see abc_posts')");
+vault_warp_test('rewritten drop is allowed', vault_warp_sql_allowed(vault_warp_sql_retarget('DROP TABLE IF EXISTS `abc_users`', 'abc_', 'wp_'), 'wp_'));
 vault_warp_test('drop database refused', !vault_warp_sql_allowed('DROP DATABASE wordpress'));
 vault_warp_test('set global refused', !vault_warp_sql_allowed('SET GLOBAL general_log = 1'));
 vault_warp_test('alter user refused', !vault_warp_sql_allowed("ALTER USER 'root'@'%' IDENTIFIED BY 'x'"));

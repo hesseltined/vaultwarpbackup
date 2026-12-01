@@ -3,8 +3,8 @@
  * Purpose: Pure helpers for URL replace, archive encryption, retention, SQL splitting, and S3 signing.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-01
+ * Version: 1.4.5
  */
 
 if (!defined('ABSPATH')) {
@@ -815,6 +815,95 @@ function vault_warp_sql_create_safe($sql) {
  * @param string $prefix
  * @return bool
  */
+/**
+ * A table prefix Vault Warp will write: letters, numbers, and underscores.
+ *
+ * @param string $prefix
+ * @return bool
+ */
+function vault_warp_prefix_safe($prefix) {
+    return is_string($prefix) && preg_match('/^[A-Za-z0-9_]{1,64}$/', $prefix) === 1;
+}
+
+/**
+ * A prefix typed on the restore form. It has to start with a letter and end with an underscore.
+ *
+ * @param string $prefix
+ * @return bool
+ */
+function vault_warp_prefix_new($prefix) {
+    return is_string($prefix) && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,30}_$/', $prefix) === 1;
+}
+
+/**
+ * Prefix of a core WordPress table, such as wp_posts. Empty when the name is not a core table.
+ *
+ * @param string $table
+ * @return string
+ */
+function vault_warp_prefix_from_table($table) {
+    $cores = array(
+        'term_relationships',
+        'term_taxonomy',
+        'commentmeta',
+        'postmeta',
+        'termmeta',
+        'usermeta',
+        'comments',
+        'options',
+        'posts',
+        'terms',
+        'users',
+        'links',
+    );
+    foreach ($cores as $core) {
+        $len = strlen($core);
+        if (strlen($table) <= $len || substr($table, -$len) !== $core) {
+            continue;
+        }
+        $prefix = substr($table, 0, -$len);
+        if (vault_warp_prefix_new($prefix) || vault_warp_prefix_safe($prefix)) {
+            return $prefix;
+        }
+    }
+    return '';
+}
+
+/**
+ * Rewrite one dump statement from the backup prefix to the prefix this restore will use.
+ * Table names change. So do the WordPress role and user keys that include the prefix.
+ *
+ * @param string $sql
+ * @param string $from
+ * @param string $to
+ * @return string
+ */
+function vault_warp_sql_retarget($sql, $from, $to) {
+    if ($from === '' || $from === $to || !vault_warp_prefix_safe($from) || !vault_warp_prefix_safe($to)) {
+        return $sql;
+    }
+    $sql = preg_replace_callback(
+        '/`(' . preg_quote($from, '/') . '[A-Za-z0-9_]*)`/',
+        function ($match) use ($from, $to) {
+            return '`' . $to . substr($match[1], strlen($from)) . '`';
+        },
+        $sql
+    );
+    $keys = array(
+        'user_roles',
+        'capabilities',
+        'user_level',
+        'user-settings-time',
+        'user-settings',
+        'dashboard_quick_press_last_post_id',
+        'persisted_preferences',
+    );
+    foreach ($keys as $key) {
+        $sql = vault_warp_replace_text($sql, $from . $key, $to . $key);
+    }
+    return $sql;
+}
+
 function vault_warp_sql_allowed($sql, $prefix = '') {
     $sql = trim($sql);
     if ($sql === '' || strpos($sql, '--') === 0 || strpos($sql, '#') === 0) {

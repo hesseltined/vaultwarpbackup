@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-01
- * Version: 1.4.4
+ * Version: 1.4.5
  */
 
 if (!defined('ABSPATH')) {
@@ -981,6 +981,7 @@ class Vault_Warp_Admin {
             'clear_2fa' => !empty($_POST['clear_2fa']),
             'plugin_slugs' => $plugin_slugs,
             'clean' => !empty($_POST['clean']),
+            'table_prefix' => self::restore_prefix(),
             'reason' => 'manual',
         ));
         if (is_wp_error($started)) {
@@ -988,7 +989,7 @@ class Vault_Warp_Admin {
             self::back($started->get_error_message());
         }
         $plugin_note = $plugin_slugs ? ' Plugins: ' . implode(', ', $plugin_slugs) . '.' : '';
-        Vault_Warp_Log::write('Restore requested for ' . $id . '. Parts: ' . implode(', ', $components) . '.' . $plugin_note . ' Clean is ' . (!empty($_POST['clean']) ? 'on' : 'off') . '.');
+        Vault_Warp_Log::write('Restore requested for ' . $id . '. Parts: ' . implode(', ', $components) . '.' . $plugin_note . ' Clean is ' . (!empty($_POST['clean']) ? 'on' : 'off') . '. Prefix ' . self::restore_prefix() . '.');
         self::back('Restore started. Visitors see the WordPress maintenance screen until it finishes.');
     }
 
@@ -1172,6 +1173,41 @@ class Vault_Warp_Admin {
      * @param string $id
      * @return array<string, array{file:string,label:string}>
      */
+    /**
+     * Prefix chosen on the restore form. The site prefix, or a new one.
+     *
+     * @return string
+     */
+    private static function restore_prefix() {
+        global $wpdb;
+        $mode = isset($_POST['prefix_mode']) ? sanitize_key(wp_unslash($_POST['prefix_mode'])) : 'site';
+        if ($mode !== 'new') {
+            return $wpdb->prefix;
+        }
+        $typed = isset($_POST['table_prefix']) ? (string) wp_unslash($_POST['table_prefix']) : '';
+        $typed = preg_replace('/\s+/', '', $typed);
+        if (!is_string($typed) || !vault_warp_prefix_new($typed)) {
+            self::back('A new table prefix must start with a letter, end with an underscore, and use only letters, numbers, and underscores.');
+        }
+        return $typed;
+    }
+
+    /**
+     * @param string $id
+     * @return string
+     */
+    private static function backup_table_prefix($id) {
+        $path = Vault_Warp_Paths::set_dir($id) . '/manifest.json';
+        if (!is_file($path)) {
+            return '';
+        }
+        $data = json_decode((string) file_get_contents($path), true);
+        if (!is_array($data) || empty($data['table_prefix']) || !vault_warp_prefix_safe((string) $data['table_prefix'])) {
+            return '';
+        }
+        return (string) $data['table_prefix'];
+    }
+
     private static function backup_parts($id) {
         $dir = Vault_Warp_Paths::set_dir($id);
         $labels = self::component_labels();
@@ -1733,6 +1769,7 @@ class Vault_Warp_Admin {
     }
 
     private static function backup_forms() {
+        global $wpdb;
         $settings = Vault_Warp_Options::get();
         $when = self::next_run_text($settings);
         $rows = Vault_Warp_Options::catalog();
@@ -1801,7 +1838,7 @@ class Vault_Warp_Admin {
                 $parts = self::backup_parts($id);
                 $download_nonce = wp_create_nonce('vault_warp_download_' . $id);
                 $log_nonce = wp_create_nonce('vault_warp_log_' . $id);
-                echo '<tr data-backup="' . esc_attr($id) . '" data-when="' . esc_attr($when) . '" data-download="' . esc_attr($parts ? '1' : '') . '" data-download-nonce="' . esc_attr($download_nonce) . '" data-log-nonce="' . esc_attr($log_nonce) . '" data-incremental="' . (!empty($row['incremental']) ? '1' : '0') . '" data-parts="' . esc_attr(implode(',', array_keys($parts))) . '">';
+                echo '<tr data-backup="' . esc_attr($id) . '" data-when="' . esc_attr($when) . '" data-download="' . esc_attr($parts ? '1' : '') . '" data-download-nonce="' . esc_attr($download_nonce) . '" data-log-nonce="' . esc_attr($log_nonce) . '" data-incremental="' . (!empty($row['incremental']) ? '1' : '0') . '" data-prefix="' . esc_attr(self::backup_table_prefix($id)) . '" data-parts="' . esc_attr(implode(',', array_keys($parts))) . '">';
                 echo '<td class="vault-warp-check"><input type="checkbox" class="vault-warp-backup-check" name="backup_ids[]" value="' . esc_attr($id) . '" aria-label="Select backup from ' . esc_attr($when) . '" /></td>';
                 echo '<td class="vault-warp-date"><span class="dashicons dashicons-portfolio" aria-hidden="true"></span> ' . esc_html($when);
                 if (!empty($row['incremental'])) {
@@ -1904,6 +1941,12 @@ class Vault_Warp_Admin {
             echo '<p><label>Old URL <input name="old_url" class="regular-text" placeholder="https://old.example" /></label></p>';
             echo '<p class="vault-warp-meta">Fill Old URL only when this backup came from a different address. Leave it blank to keep the addresses already in the database.</p>';
             echo '<p><label>New URL <input name="new_url" class="regular-text" value="' . esc_attr(home_url()) . '" /></label></p>';
+            echo '<div id="vault-warp-prefix" data-site-prefix="' . esc_attr($wpdb->prefix) . '">';
+            echo '<p id="vault-warp-prefix-note">This site uses the table prefix ' . esc_html($wpdb->prefix) . '.</p>';
+            echo '<p><label><input type="radio" name="prefix_mode" value="site" checked /> Restore into this site\'s prefix (' . esc_html($wpdb->prefix) . ')</label></p>';
+            echo '<p><label><input type="radio" name="prefix_mode" value="new" /> Use a new prefix</label> <input name="table_prefix" class="small-text" value="" autocomplete="off" /></p>';
+            echo '<p class="vault-warp-meta">Table names are rewritten to the prefix you choose. WordPress role and user keys are rewritten with them. A new prefix is saved in wp-config.php.</p>';
+            echo '</div>';
             echo '<p><label>Database passphrase <input type="password" name="restore_pass" value="" autocomplete="new-password" /></label></p>';
             echo '<p class="vault-warp-meta">Leave this blank to use the passphrase saved on the Files tab. Type one only when this backup used a different passphrase.</p>';
             echo '<p><label><input type="checkbox" name="clear_2fa" value="1" /> Turn off two-factor sign-in for administrators</label></p>';

@@ -3,8 +3,8 @@
  * Purpose: Run resumable backup, restore, and site-to-site copy jobs.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-01
+ * Version: 1.4.5
  */
 
 if (!defined('ABSPATH')) {
@@ -67,6 +67,13 @@ class Vault_Warp_Job {
         }
         if (in_array($type, array('pull', 'restore'), true)) {
             $job['chain_token'] = bin2hex(random_bytes(16));
+            $site_prefix = $GLOBALS['wpdb']->prefix;
+            $chosen = isset($args['table_prefix']) ? (string) $args['table_prefix'] : $site_prefix;
+            if (!vault_warp_prefix_safe($chosen) || ($chosen !== $site_prefix && !vault_warp_prefix_new($chosen))) {
+                return new WP_Error('vault_warp_prefix', 'That table prefix cannot be used. A new prefix starts with a letter and ends with an underscore.');
+            }
+            $job['site_prefix'] = $site_prefix;
+            $job['table_prefix'] = $chosen;
         }
         if (!empty($args['plugin_slugs']) && is_array($args['plugin_slugs'])) {
             $slugs = array();
@@ -1569,6 +1576,19 @@ class Vault_Warp_Job {
         $buffer = file_exists($carry_path) ? (string) file_get_contents($carry_path) : '';
         $offset = isset($job['sql_offset']) ? (int) $job['sql_offset'] : 0;
         $sql_size = (int) filesize($sql_path);
+        $target = isset($job['table_prefix']) && vault_warp_prefix_safe((string) $job['table_prefix'])
+            ? (string) $job['table_prefix']
+            : $wpdb->prefix;
+        $site_prefix = isset($job['site_prefix']) && vault_warp_prefix_safe((string) $job['site_prefix'])
+            ? (string) $job['site_prefix']
+            : $wpdb->prefix;
+        if ($target !== $site_prefix && empty($job['prefix_checked'])) {
+            $ready = self::prefix_config_ready();
+            if (is_wp_error($ready)) {
+                return self::fail($job, $ready->get_error_message());
+            }
+            $job['prefix_checked'] = 1;
+        }
         self::note($job, 'Restoring the database at byte ' . $offset . ' of ' . $sql_size . '.');
         $fh = fopen($sql_path, 'rb');
         if (!$fh) {
@@ -1594,10 +1614,27 @@ class Vault_Warp_Job {
             if ($trim === '' || strpos($trim, '--') === 0 || strpos($trim, '#') === 0) {
                 continue;
             }
-            if (!vault_warp_sql_allowed($statement, $wpdb->prefix)) {
+            if (empty($job['source_prefix'])) {
+                $job['source_prefix'] = self::backup_prefix($job, $statement);
+            }
+            $source = isset($job['source_prefix']) ? (string) $job['source_prefix'] : '';
+            if ($source !== '' && $source !== $target) {
+                $rewritten = vault_warp_sql_retarget($statement, $source, $target);
+                if ($rewritten !== $statement && empty($job['prefix_noted'])) {
+                    self::note($job, 'Database tables from prefix ' . $source . ' are restored as ' . $target . '.');
+                    $job['prefix_noted'] = 1;
+                }
+                $statement = $rewritten;
+            }
+            if (!vault_warp_sql_allowed($statement, $target)) {
                 Vault_Warp_Paths::write_private($carry_path, $buffer);
                 if (vault_warp_sql_allowed($statement)) {
-                    return self::fail($job, 'The backup writes tables that do not start with this site\'s table prefix (' . $wpdb->prefix . '). Vault Warp only restores into matching tables.');
+                    $table = '';
+                    if (preg_match('/`([A-Za-z0-9_]+)`/', $statement, $found_table)) {
+                        $table = $found_table[1];
+                    }
+                    $which = $table !== '' ? 'table ' . $table : 'tables';
+                    return self::fail($job, 'The backup writes ' . $which . ', which does not use the prefix ' . $target . '. Choose this site\'s prefix or type a new one on the restore form.');
                 }
                 Vault_Warp_Log::write('Refused statement: ' . substr(preg_replace('/\s+/', ' ', $statement), 0, 120));
                 return self::fail($job, 'The dump contained a statement Vault Warp will not run.');
@@ -1625,6 +1662,18 @@ class Vault_Warp_Job {
             if (!empty($job['clean']) && empty($job['tables_cleaned'])) {
                 self::drop_extra_tables($job);
                 $job['tables_cleaned'] = 1;
+            }
+            if ($target !== $site_prefix && empty($job['prefix_written'])) {
+                $wrote = self::write_site_prefix($target);
+                if (is_wp_error($wrote)) {
+                    return self::fail($job, $wrote->get_error_message());
+                }
+                $switched = $wpdb->set_prefix($target);
+                if (is_wp_error($switched)) {
+                    return self::fail($job, 'The tables were restored, and wp-config.php was updated, but this request could not switch to prefix ' . $target . '.');
+                }
+                $job['prefix_written'] = 1;
+                self::note($job, 'wp-config.php now uses table prefix ' . $target . '.');
             }
             $job['phase'] = 'replace';
             if (in_array('database', $job['components'], true) && self::should_clear_2fa($job)) {
@@ -3791,6 +3840,85 @@ class Vault_Warp_Job {
     }
 
     /**
+     * Prefix recorded in the backup, or the prefix of the first core table in this statement.
+     *
+     * @param array<string, mixed> $job
+     * @param string $statement
+     * @return string
+     */
+    private static function backup_prefix($job, $statement) {
+        $id = isset($job['backup_id']) ? (string) $job['backup_id'] : '';
+        if ($id !== '') {
+            $manifest = self::read_manifest(Vault_Warp_Paths::set_dir($id));
+            if (!empty($manifest['table_prefix']) && vault_warp_prefix_safe((string) $manifest['table_prefix'])) {
+                return (string) $manifest['table_prefix'];
+            }
+        }
+        if (preg_match('/`([A-Za-z0-9_]+)`/', $statement, $found)) {
+            return vault_warp_prefix_from_table($found[1]);
+        }
+        return '';
+    }
+
+    /**
+     * @return true|WP_Error
+     */
+    private static function prefix_config_ready() {
+        $path = self::config_path();
+        if ($path === '' || !is_file($path) || !is_writable($path)) {
+            return new WP_Error('vault_warp_prefix', 'wp-config.php cannot be updated, so a new table prefix was not used. Restore into this site\'s prefix instead.');
+        }
+        $text = (string) file_get_contents($path);
+        if (!preg_match('/^\$table_prefix\s*=\s*[\'"][A-Za-z0-9_]*[\'"]\s*;/m', $text)) {
+            return new WP_Error('vault_warp_prefix', 'The table prefix line in wp-config.php was not found. Restore into this site\'s prefix instead.');
+        }
+        return true;
+    }
+
+    /**
+     * @param string $prefix
+     * @return true|WP_Error
+     */
+    private static function write_site_prefix($prefix) {
+        if (!vault_warp_prefix_new($prefix)) {
+            return new WP_Error('vault_warp_prefix', 'That table prefix cannot be written to wp-config.php.');
+        }
+        $path = self::config_path();
+        if ($path === '' || !is_file($path) || !is_writable($path)) {
+            return new WP_Error('vault_warp_prefix', 'The tables were restored, but wp-config.php could not be updated to prefix ' . $prefix . '.');
+        }
+        $text = (string) file_get_contents($path);
+        $count = 0;
+        $next = preg_replace(
+            '/^(\$table_prefix\s*=\s*)([\'"])[A-Za-z0-9_]*([\'"])(\s*;)/m',
+            '${1}${2}' . $prefix . '${3}${4}',
+            $text,
+            1,
+            $count
+        );
+        if (!is_string($next) || $count !== 1) {
+            return new WP_Error('vault_warp_prefix', 'The tables were restored, but the table prefix line in wp-config.php was not found.');
+        }
+        if (file_put_contents($path, $next) === false) {
+            return new WP_Error('vault_warp_prefix', 'The tables were restored, but wp-config.php could not be saved.');
+        }
+        return true;
+    }
+
+    /**
+     * @return string
+     */
+    private static function config_path() {
+        if (defined('ABSPATH') && is_file(ABSPATH . 'wp-config.php')) {
+            return ABSPATH . 'wp-config.php';
+        }
+        if (defined('ABSPATH') && is_file(dirname(ABSPATH) . '/wp-config.php')) {
+            return dirname(ABSPATH) . '/wp-config.php';
+        }
+        return '';
+    }
+
+    /**
      * Drop tables this site still has that the loaded dump did not replace.
      *
      * @param array<string, mixed> $job
@@ -3802,7 +3930,9 @@ class Vault_Warp_Job {
         if (!is_array($tables)) {
             return;
         }
-        $prefix = $wpdb->prefix;
+        $prefix = isset($job['table_prefix']) && vault_warp_prefix_safe((string) $job['table_prefix'])
+            ? (string) $job['table_prefix']
+            : $wpdb->prefix;
         foreach ($tables as $table) {
             if (!is_string($table) || strpos($table, $prefix) !== 0) {
                 continue;

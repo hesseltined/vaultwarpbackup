@@ -2,8 +2,8 @@
  * Purpose: Tabs, remote-storage panels, connection tests, and job polling.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-01
+ * Version: 1.4.5
  */
 (function () {
     var tabs = document.querySelectorAll('.vault-warp-tab');
@@ -490,6 +490,23 @@
                 clean.checked = false;
                 clean.disabled = incremental;
             }
+            var prefixNote = document.getElementById('vault-warp-prefix-note');
+            var prefixBox = document.getElementById('vault-warp-prefix');
+            if (prefixNote && prefixBox) {
+                var sitePrefix = prefixBox.getAttribute('data-site-prefix') || '';
+                var backupPrefix = row.getAttribute('data-prefix') || '';
+                if (backupPrefix && backupPrefix !== sitePrefix) {
+                    prefixNote.textContent = 'This backup uses table prefix ' + backupPrefix + '. This site uses ' + sitePrefix + '.';
+                } else if (backupPrefix) {
+                    prefixNote.textContent = 'This backup uses the same table prefix as this site (' + sitePrefix + ').';
+                } else {
+                    prefixNote.textContent = 'This site uses table prefix ' + sitePrefix + '.';
+                }
+            }
+            var siteMode = restoreForm.querySelector('input[name="prefix_mode"][value="site"]');
+            if (siteMode) {
+                siteMode.checked = true;
+            }
             restoreForm.hidden = false;
             loadPlugins(row.getAttribute('data-backup') || '');
             restoreForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -605,6 +622,16 @@
             var chosen = restoreForm.querySelectorAll('input[data-component]:checked');
             if (!chosen.length) {
                 return;
+            }
+            var prefixMode = restoreForm.querySelector('input[name="prefix_mode"]:checked');
+            var prefixInput = restoreForm.querySelector('input[name="table_prefix"]');
+            if (prefixMode && prefixMode.value === 'new') {
+                var typed = prefixInput ? prefixInput.value.replace(/\s+/g, '') : '';
+                if (!/^[A-Za-z][A-Za-z0-9_]{0,30}_$/.test(typed)) {
+                    event.preventDefault();
+                    window.alert('A new table prefix must start with a letter, end with an underscore, and use only letters, numbers, and underscores.');
+                    return;
+                }
             }
             var plugins = pluginsBox();
             if (plugins && plugins.checked && pluginsAll && !pluginsAll.checked) {
