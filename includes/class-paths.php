@@ -3,28 +3,67 @@
  * Purpose: Choose a backup directory outside the web root when the host allows it.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-26
- * Version: 1.0.0
+ * Modified: 2026-11-30
+ * Version: 1.4.0
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-class Holdfast_Paths {
+class Vault_Warp_Paths {
+
+    /** @var bool */
+    private static $tightened = false;
 
     /**
      * @return string
      */
     public static function storage_dir() {
-        $outside = dirname(ABSPATH) . '/holdfast-data';
+        $outside = dirname(ABSPATH) . '/vault-warp-data';
         if (self::usable_outside($outside)) {
-            return $outside;
+            $dir = $outside;
+        } else {
+            $dir = WP_CONTENT_DIR . '/vault-warp-private';
+            wp_mkdir_p($dir);
         }
-        $fallback = WP_CONTENT_DIR . '/holdfast-private';
-        wp_mkdir_p($fallback);
-        self::protect($fallback);
-        return $fallback;
+        self::protect($dir);
+        self::tighten($dir);
+        return $dir;
+    }
+
+    /**
+     * True when a file in the storage folder can be fetched over the web.
+     * Apache honors the .htaccess deny. nginx ignores it and needs its own rule.
+     *
+     * @return bool
+     */
+    public static function exposed() {
+        $dir = self::storage_dir();
+        $content = rtrim(WP_CONTENT_DIR, '/') . '/';
+        if (strpos($dir . '/', $content) !== 0) {
+            return false;
+        }
+        $cached = get_transient('vault_warp_exposed');
+        if ($cached === 'yes' || $cached === 'no') {
+            return $cached === 'yes';
+        }
+        $name = 'probe-' . bin2hex(random_bytes(8)) . '.txt';
+        $body = bin2hex(random_bytes(16));
+        $path = $dir . '/' . $name;
+        if (self::write_private($path, $body) === false) {
+            return false;
+        }
+        $url = content_url(substr($dir, strlen($content)) . '/' . $name);
+        $response = wp_remote_get($url, array('timeout' => 5, 'redirection' => 0, 'sslverify' => false));
+        unlink($path);
+        if (is_wp_error($response)) {
+            set_transient('vault_warp_exposed', 'no', HOUR_IN_SECONDS);
+            return false;
+        }
+        $open = (int) wp_remote_retrieve_response_code($response) === 200 && trim((string) wp_remote_retrieve_body($response)) === $body;
+        set_transient('vault_warp_exposed', $open ? 'yes' : 'no', 12 * HOUR_IN_SECONDS);
+        return $open;
     }
 
     /**
@@ -32,9 +71,98 @@ class Holdfast_Paths {
      * @return string
      */
     public static function set_dir($id) {
-        $dir = self::storage_dir() . '/sets/' . $id;
-        wp_mkdir_p($dir);
+        $dir = self::set_path($id);
+        if ($dir === '') {
+            return '';
+        }
+        if (!is_dir($dir)) {
+            wp_mkdir_p($dir);
+        }
+        if (is_dir($dir) && !is_link($dir)) {
+            @chmod($dir, 0700);
+        }
         return $dir;
+    }
+
+    /**
+     * Path for one backup. Does not create the folder.
+     *
+     * @param string $id
+     * @return string
+     */
+    public static function set_path($id) {
+        if (!function_exists('vault_warp_safe_id') || !vault_warp_safe_id($id)) {
+            return '';
+        }
+        return self::storage_dir() . '/sets/' . $id;
+    }
+
+    /**
+     * Write a storage file and keep it private to the web server user.
+     *
+     * @param string $path
+     * @param string $contents
+     * @param int $flags
+     * @return int|false
+     */
+    public static function write_private($path, $contents, $flags = 0) {
+        $written = file_put_contents($path, $contents, $flags);
+        if ($written !== false) {
+            self::private_file($path);
+        }
+        return $written;
+    }
+
+    /**
+     * @param string $path
+     */
+    public static function private_file($path) {
+        if (is_string($path) && $path !== '' && is_file($path) && !is_link($path)) {
+            @chmod($path, 0600);
+            clearstatcache(true, $path);
+        }
+    }
+
+    /**
+     * @param string $dir
+     */
+    private static function tighten($dir) {
+        if (self::$tightened) {
+            if (is_dir($dir) && !is_link($dir)) {
+                @chmod($dir, 0700);
+            }
+            return;
+        }
+        self::$tightened = true;
+        self::tighten_tree($dir);
+    }
+
+    /**
+     * @param string $dir
+     */
+    private static function tighten_tree($dir) {
+        if (!is_dir($dir) || is_link($dir)) {
+            return;
+        }
+        @chmod($dir, 0700);
+        $items = @scandir($dir);
+        if (!is_array($items)) {
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $path = $dir . '/' . $item;
+            if (is_link($path)) {
+                continue;
+            }
+            if (is_dir($path)) {
+                self::tighten_tree($path);
+            } else {
+                self::private_file($path);
+            }
+        }
     }
 
     /**
@@ -43,7 +171,7 @@ class Holdfast_Paths {
     public static function log_file() {
         $dir = self::storage_dir();
         self::protect($dir);
-        return $dir . '/holdfast.log';
+        return $dir . '/vault-warp.log';
     }
 
     /**
@@ -86,15 +214,15 @@ class Holdfast_Paths {
         }
         $htaccess = $dir . '/.htaccess';
         if (!file_exists($htaccess)) {
-            file_put_contents($htaccess, "Require all denied\nDeny from all\n");
+            self::write_private($htaccess, "Require all denied\nDeny from all\n");
         }
         $web = $dir . '/web.config';
         if (!file_exists($web)) {
-            file_put_contents($web, "<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n");
+            self::write_private($web, "<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n");
         }
         $index = $dir . '/index.php';
         if (!file_exists($index)) {
-            file_put_contents($index, "<?php\n// Silence is intentional.\n");
+            self::write_private($index, "<?php\n// Silence is intentional.\n");
         }
     }
 
@@ -106,6 +234,32 @@ class Holdfast_Paths {
         if (!self::is_inside_storage($dir) || !is_dir($dir) || !$real || strpos($real, '/sets/') === false) {
             return;
         }
+        self::wipe($dir);
+    }
+
+    /**
+     * Remove the incremental unpack folder. It is not inside sets/.
+     */
+    public static function delete_inc_tmp() {
+        $root = realpath(self::storage_dir());
+        $tmp = self::storage_dir() . '/inc-tmp';
+        if (!is_dir($tmp) || is_link($tmp)) {
+            return;
+        }
+        $real = realpath($tmp);
+        if (!$root || !$real || $real !== $root . '/inc-tmp') {
+            return;
+        }
+        self::wipe($tmp);
+    }
+
+    /**
+     * @param string $dir
+     */
+    private static function wipe($dir) {
+        if (is_link($dir) || !is_dir($dir)) {
+            return;
+        }
         $items = scandir($dir);
         if (!is_array($items)) {
             return;
@@ -115,8 +269,10 @@ class Holdfast_Paths {
                 continue;
             }
             $path = $dir . '/' . $item;
-            if (is_dir($path)) {
-                self::delete_tree($path);
+            if (is_link($path)) {
+                unlink($path);
+            } elseif (is_dir($path)) {
+                self::wipe($path);
             } else {
                 unlink($path);
             }

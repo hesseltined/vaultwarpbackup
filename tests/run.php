@@ -3,8 +3,8 @@
  * Purpose: Check URL replace, encryption, retention, and SQL splitting without WordPress.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-26
- * Version: 1.0.0
+ * Modified: 2026-11-30
+ * Version: 1.4.0
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -12,7 +12,7 @@ require dirname(__DIR__) . '/includes/lib.php';
 
 $failed = 0;
 
-function holdfast_test($name, $condition) {
+function vault_warp_test($name, $condition) {
     global $failed;
     if ($condition) {
         echo "ok  $name\n";
@@ -22,28 +22,54 @@ function holdfast_test($name, $condition) {
     echo "FAIL $name\n";
 }
 
-$same = holdfast_replace_text('s:14:"https://a.test";', 'https://a.test', 'https://a.test');
-holdfast_test('unchanged when urls match', $same === 's:14:"https://a.test";');
+$same = vault_warp_replace_text('s:14:"https://a.test";', 'https://a.test', 'https://a.test');
+vault_warp_test('unchanged when urls match', $same === 's:14:"https://a.test";');
 
-$longer = holdfast_replace_text('s:14:"https://a.test";', 'https://a.test', 'https://bb.test');
-holdfast_test('serialized length updated', $longer === 's:15:"https://bb.test";');
+$longer = vault_warp_replace_text('s:14:"https://a.test";', 'https://a.test', 'https://bb.test');
+vault_warp_test('serialized length updated', $longer === 's:15:"https://bb.test";');
 
 $nested = 'a:1:{s:3:"url";s:14:"https://a.test";}';
-$nested_out = holdfast_replace_text($nested, 'https://a.test', 'https://bb.test');
-holdfast_test('nested serialized length', $nested_out === 'a:1:{s:3:"url";s:15:"https://bb.test";}');
+$nested_out = vault_warp_replace_text($nested, 'https://a.test', 'https://bb.test');
+vault_warp_test('nested serialized length', $nested_out === 'a:1:{s:3:"url";s:15:"https://bb.test";}');
 
 $escaped = 's:16:"https:\\/\\/a.test";';
-$escaped_out = holdfast_replace_text($escaped, 'https://a.test', 'https://bb.test');
-holdfast_test('json slash form', $escaped_out === 's:17:"https:\\/\\/bb.test";');
+$escaped_out = vault_warp_replace_text($escaped, 'https://a.test', 'https://bb.test');
+vault_warp_test('json slash form', $escaped_out === 's:17:"https:\\/\\/bb.test";');
 
-$plain = holdfast_replace_text("VALUES ('https://a.test')", 'https://a.test', 'https://bb.test');
-holdfast_test('plain sql text', $plain === "VALUES ('https://bb.test')");
+$plain = vault_warp_replace_text("VALUES ('https://a.test')", 'https://a.test', 'https://bb.test');
+vault_warp_test('plain sql text', $plain === "VALUES ('https://bb.test')");
 
-$split = holdfast_sql_next("INSERT INTO t VALUES ('a;b'); SELECT 1");
-holdfast_test('sql keeps semicolon inside quotes', $split[0] === "INSERT INTO t VALUES ('a;b')");
-holdfast_test('sql leaves the rest', trim($split[1]) === 'SELECT 1');
-holdfast_test('drop is allowed', holdfast_sql_allowed('DROP TABLE `wp_posts`'));
-holdfast_test('outfile is refused', !holdfast_sql_allowed("SELECT * INTO OUTFILE '/tmp/x'"));
+$split = vault_warp_sql_next("INSERT INTO t VALUES ('a;b'); SELECT 1");
+vault_warp_test('sql keeps semicolon inside quotes', $split[0] === "INSERT INTO t VALUES ('a;b')");
+vault_warp_test('sql leaves the rest', trim($split[1]) === 'SELECT 1');
+$commented = vault_warp_sql_next("INSERT INTO t VALUES ('a') -- hidden ;\n; SELECT 1");
+vault_warp_test('semicolon inside a line comment is not the end', $commented[0] === "INSERT INTO t VALUES ('a') -- hidden ;" && trim($commented[1]) === 'SELECT 1');
+$blocked = vault_warp_sql_next("INSERT INTO t VALUES ('a' /* ; ' */ ); SELECT 1");
+vault_warp_test('semicolon inside a block comment is not the end', $blocked[0] === "INSERT INTO t VALUES ('a' /* ; ' */ )");
+vault_warp_test('unclosed block comment waits', vault_warp_sql_next('INSERT INTO t VALUES (1) /* still open')[0] === null);
+vault_warp_test('drop is allowed', vault_warp_sql_allowed('DROP TABLE `wp_posts`'));
+vault_warp_test('outfile is refused', !vault_warp_sql_allowed("SELECT * INTO OUTFILE '/tmp/x'"));
+vault_warp_test('dump header set allowed', vault_warp_sql_allowed('SET foreign_key_checks = 0;') && vault_warp_sql_allowed('SET NAMES utf8mb4;'));
+vault_warp_test('create table allowed', vault_warp_sql_allowed("CREATE TABLE `wp_posts` (\n  `ID` bigint(20) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4", 'wp_'));
+vault_warp_test('insert allowed', vault_warp_sql_allowed("INSERT INTO `wp_options` (`option_id`,`option_name`) VALUES ('1','x; DROP DATABASE y')", 'wp_'));
+vault_warp_test('other prefix refused', !vault_warp_sql_allowed('DROP TABLE IF EXISTS `other_users`', 'wp_'));
+vault_warp_test('drop database refused', !vault_warp_sql_allowed('DROP DATABASE wordpress'));
+vault_warp_test('set global refused', !vault_warp_sql_allowed('SET GLOBAL general_log = 1'));
+vault_warp_test('alter user refused', !vault_warp_sql_allowed("ALTER USER 'root'@'%' IDENTIFIED BY 'x'"));
+vault_warp_test('trigger refused', !vault_warp_sql_allowed('CREATE TRIGGER t BEFORE INSERT ON `wp_users` FOR EACH ROW SET @x = 1'));
+vault_warp_test('definer view refused', !vault_warp_sql_allowed('CREATE DEFINER=`root`@`%` VIEW `wp_v` AS SELECT 1'));
+vault_warp_test('insert select refused', !vault_warp_sql_allowed('INSERT INTO `wp_x` SELECT * FROM mysql.user'));
+vault_warp_test('federated refused', !vault_warp_sql_allowed('CREATE TABLE `wp_f` (`a` int) ENGINE=FEDERATED CONNECTION=\'mysql://u@h/db/t\''));
+vault_warp_test('insert function refused', !vault_warp_sql_allowed("INSERT INTO `wp_options` (`option_name`) VALUES (LOAD_FILE('/etc/passwd'))", 'wp_'));
+vault_warp_test('insert on duplicate refused', !vault_warp_sql_allowed("INSERT INTO `wp_options` (`option_name`) VALUES ('a') ON DUPLICATE KEY UPDATE option_name = 'b'", 'wp_'));
+vault_warp_test('insert subquery refused', !vault_warp_sql_allowed('INSERT INTO `wp_x` (`a`) VALUES ((SELECT 1))', 'wp_'));
+vault_warp_test('insert literals allowed', vault_warp_sql_allowed("INSERT INTO `wp_options` (`a`,`b`,`c`) VALUES ('it\\'s', NULL, -2, 0x1F)", 'wp_'));
+vault_warp_test('commented keyword still refused', !vault_warp_sql_allowed('CREATE TABLE `wp_f` (`a` int) DATA/**/DIRECTORY = \'/tmp\''));
+vault_warp_test('executable comment refused', !vault_warp_sql_allowed('INSERT INTO `wp_options` (`a`) VALUES (\'a\') /*!50000 UNION SELECT 1 */'));
+vault_warp_test('create as select with options refused', !vault_warp_sql_allowed('CREATE TABLE `wp_v` (`a` int) ENGINE=InnoDB AS SELECT 1'));
+vault_warp_test('select inside a quoted comment is allowed', vault_warp_sql_allowed("CREATE TABLE `wp_posts` (`note` text COMMENT 'select this') ENGINE=InnoDB", 'wp_'));
+vault_warp_test('entry name dot segment refused', !vault_warp_safe_entry_name('plugins/./../x.php') && !vault_warp_safe_entry_name('a/..\\..\\b'));
+vault_warp_test('entry name normal allowed', vault_warp_safe_entry_name('uploads/2026/06/logo.png'));
 
 $dir = __DIR__ . '/tmp';
 if (!is_dir($dir)) {
@@ -52,12 +78,33 @@ if (!is_dir($dir)) {
 $src = $dir . '/plain.txt';
 $enc = $dir . '/plain.enc';
 $back = $dir . '/plain.out';
-file_put_contents($src, 'holdfast secret row');
-$enc_result = holdfast_encrypt_file($src, $enc, 'correct horse');
-$dec_result = $enc_result === true ? holdfast_decrypt_file($enc, $back, 'correct horse') : $enc_result;
-holdfast_test('encrypt round trip', $dec_result === true && file_get_contents($back) === 'holdfast secret row');
-$bad = holdfast_decrypt_file($enc, $dir . '/bad.out', 'wrong passphrase');
-holdfast_test('wrong passphrase fails', $bad !== true);
+file_put_contents($src, 'vault warp secret row');
+$enc_result = vault_warp_encrypt_file($src, $enc, 'correct horse');
+$dec_result = $enc_result === true ? vault_warp_decrypt_file($enc, $back, 'correct horse') : $enc_result;
+vault_warp_test('encrypt round trip', $dec_result === true && file_get_contents($back) === 'vault warp secret row');
+$bad_path = $dir . '/bad.out';
+$bad = vault_warp_decrypt_file($enc, $bad_path, 'wrong passphrase');
+vault_warp_test('wrong passphrase fails', $bad !== true && !is_file($bad_path));
+$cut = $dir . '/cut.enc';
+file_put_contents($cut, substr((string) file_get_contents($enc), 0, 40));
+$cut_out = $dir . '/cut.out';
+$cut_result = vault_warp_decrypt_file($cut, $cut_out, 'correct horse');
+vault_warp_test('truncated decrypt leaves nothing', $cut_result !== true && !is_file($cut_out));
+vault_warp_test('decrypt output is private', (fileperms($back) & 0777) === 0600);
+$hfenc1 = base64_decode('SEZFTkMxCjCk/UVyrv0s5rflB6zGSPYAEAAADTz8rv7pqQESUfIQAAAAFVwZq95eXxABfaPRSJXOlshr6+XB4ynQmLVkhxd06HmXAgMeiDI=');
+file_put_contents($dir . '/old.enc', $hfenc1);
+$old_out = $dir . '/old.out';
+$old = vault_warp_decrypt_file($dir . '/old.enc', $old_out, 'correct horse');
+vault_warp_test('hfenc1 still decrypts', $old === true && file_get_contents($old_out) === 'vault warp secret row');
+file_put_contents($dir . '/extra.enc', file_get_contents($enc) . 'x');
+$extra_out = $dir . '/extra.out';
+$extra = vault_warp_decrypt_file($dir . '/extra.enc', $extra_out, 'correct horse');
+vault_warp_test('bytes after the final chunk fail', $extra !== true && !is_file($extra_out));
+vault_warp_test('public url rejects userinfo and odd ports', !vault_warp_public_https_url('https://user:pass@example.com/a') && !vault_warp_public_https_url('https://example.com:8443/a'));
+vault_warp_test('bundle cap small zip', vault_warp_bundle_byte_cap(100, 8589934592) === 1048576);
+vault_warp_test('bundle cap ratio', vault_warp_bundle_byte_cap(1000000, 8589934592) === 50000000);
+vault_warp_test('bundle cap absolute', vault_warp_bundle_byte_cap(500000000, 8589934592) === 8589934592);
+vault_warp_test('bundle cap tiny absolute', vault_warp_bundle_byte_cap(100, 10) === 10);
 
 $now = 1_700_000_000;
 $backups = array(
@@ -66,10 +113,10 @@ $backups = array(
     array('id' => 'child', 'time' => $now - 200, 'parent_id' => 'old', 'incremental' => 1),
     array('id' => 'old', 'time' => $now - 90000, 'parent_id' => '', 'incremental' => 0),
 );
-$drop = holdfast_retention_plan($backups, array('mode' => 'count', 'count' => 2, 'daily_days' => 7, 'weekly_weeks' => 4), $now, array());
-holdfast_test('count keeps parent of incremental', !in_array('old', $drop, true) && in_array('mid', $drop, true));
+$drop = vault_warp_retention_plan($backups, array('mode' => 'count', 'count' => 2, 'daily_days' => 7, 'weekly_weeks' => 4), $now, array());
+vault_warp_test('count keeps parent of incremental', !in_array('old', $drop, true) && in_array('mid', $drop, true));
 
-$signed = holdfast_s3_sign(
+$signed = vault_warp_s3_sign(
     'GET',
     'https://examplebucket.s3.amazonaws.com/test.txt',
     array('range' => 'bytes=0-9'),
@@ -79,7 +126,7 @@ $signed = holdfast_s3_sign(
     'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
     '20130524T000000Z'
 );
-$again = holdfast_s3_sign(
+$again = vault_warp_s3_sign(
     'GET',
     'https://examplebucket.s3.amazonaws.com/test.txt',
     array('range' => 'bytes=0-9'),
@@ -89,8 +136,8 @@ $again = holdfast_s3_sign(
     'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
     '20130524T000000Z'
 );
-holdfast_test('s3 signature stable', $signed['authorization'] === $again['authorization']);
-holdfast_test('s3 signature shape', (bool) preg_match('/Signature=[a-f0-9]{64}/', $signed['authorization']));
+vault_warp_test('s3 signature stable', $signed['authorization'] === $again['authorization']);
+vault_warp_test('s3 signature shape', (bool) preg_match('/Signature=[a-f0-9]{64}/', $signed['authorization']));
 
 if ($failed > 0) {
     echo "$failed failed\n";

@@ -1,0 +1,26 @@
+# Purpose: Attach vault-warp.zip when a v* tag is pushed.
+# Author: Doug Hesseltine
+# Created: 2026-12-01
+# Modified: 2026-12-01
+# Version: 1.0.0
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the plugin zip
+        run: ./scripts/build-release-zip.sh
+      - name: Attach the zip to this release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/vault-warp.zip

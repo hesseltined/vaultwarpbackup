@@ -3,8 +3,8 @@
  * Purpose: Pure helpers for URL replace, archive encryption, retention, SQL splitting, and S3 signing.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-26
- * Version: 1.0.0
+ * Modified: 2026-11-30
+ * Version: 1.4.0
  */
 
 if (!defined('ABSPATH')) {
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
  * @param string $to
  * @return array<int, array{0:string,1:string}>
  */
-function holdfast_replace_pairs($from, $to) {
+function vault_warp_replace_pairs($from, $to) {
     $pairs = array(array($from, $to));
     $esc_from = str_replace('/', '\\/', $from);
     $esc_to = str_replace('/', '\\/', $to);
@@ -37,14 +37,14 @@ function holdfast_replace_pairs($from, $to) {
  * @param string $to
  * @return string
  */
-function holdfast_replace_text($text, $from, $to) {
+function vault_warp_replace_text($text, $from, $to) {
     if (!is_string($text) || $from === '' || $from === $to) {
         return $text;
     }
     if (strpos($text, $from) === false && strpos($text, str_replace('/', '\\/', $from)) === false) {
         return $text;
     }
-    return holdfast_replace_walk($text, holdfast_replace_pairs($from, $to));
+    return vault_warp_replace_walk($text, vault_warp_replace_pairs($from, $to));
 }
 
 /**
@@ -52,7 +52,7 @@ function holdfast_replace_text($text, $from, $to) {
  * @param array<int, array{0:string,1:string}> $pairs
  * @return string
  */
-function holdfast_replace_walk($text, $pairs) {
+function vault_warp_replace_walk($text, $pairs) {
     $out = '';
     $span = '';
     $len = strlen($text);
@@ -64,10 +64,10 @@ function holdfast_replace_walk($text, $pairs) {
             $end = $start + $size;
             if ($end + 1 < $len && $text[$end] === '"' && $text[$end + 1] === ';') {
                 if ($span !== '') {
-                    $out .= holdfast_apply_pairs($span, $pairs);
+                    $out .= vault_warp_apply_pairs($span, $pairs);
                     $span = '';
                 }
-                $payload = holdfast_replace_walk(substr($text, $start, $size), $pairs);
+                $payload = vault_warp_replace_walk(substr($text, $start, $size), $pairs);
                 $out .= 's:' . strlen($payload) . ':"' . $payload . '";';
                 $i = $end + 2;
                 continue;
@@ -77,7 +77,7 @@ function holdfast_replace_walk($text, $pairs) {
         $i++;
     }
     if ($span !== '') {
-        $out .= holdfast_apply_pairs($span, $pairs);
+        $out .= vault_warp_apply_pairs($span, $pairs);
     }
     return $out;
 }
@@ -87,13 +87,63 @@ function holdfast_replace_walk($text, $pairs) {
  * @param array<int, array{0:string,1:string}> $pairs
  * @return string
  */
-function holdfast_apply_pairs($text, $pairs) {
+function vault_warp_apply_pairs($text, $pairs) {
     foreach ($pairs as $pair) {
         if ($pair[0] !== '' && strpos($text, $pair[0]) !== false) {
             $text = str_replace($pair[0], $pair[1], $text);
         }
     }
     return $text;
+}
+
+/**
+ * Close one side of an encrypt or decrypt. A failed destination is deleted.
+ *
+ * @param resource|false $handle
+ * @param string $path
+ * @param bool $discard
+ */
+function vault_warp_private_end($handle, $path, $discard) {
+    if (is_resource($handle)) {
+        fclose($handle);
+    }
+    if (!is_string($path) || $path === '' || is_link($path)) {
+        return;
+    }
+    if ($discard) {
+        if (is_file($path)) {
+            unlink($path);
+        }
+        return;
+    }
+    if (is_file($path)) {
+        @chmod($path, 0600);
+        clearstatcache(true, $path);
+    }
+}
+
+/**
+ * Uncompressed-byte cap for an uploaded bundle.
+ * The smaller of the absolute cap and 50 times the zip size, with a 1 MiB floor
+ * so a small real backup is not refused. A cap below 1 MiB is kept as given.
+ *
+ * @param int $zip_bytes
+ * @param int $absolute
+ * @return int
+ */
+function vault_warp_bundle_byte_cap($zip_bytes, $absolute) {
+    $zip_bytes = max(0, (int) $zip_bytes);
+    $absolute = (int) $absolute;
+    if ($absolute < 1) {
+        $absolute = 8589934592;
+    }
+    $ratio = $zip_bytes > 0 ? $zip_bytes * 50 : $absolute;
+    $cap = $ratio < $absolute ? $ratio : $absolute;
+    $floor = 1048576;
+    if ($cap < $floor && $floor < $absolute) {
+        $cap = $floor;
+    }
+    return $cap;
 }
 
 /**
@@ -104,7 +154,33 @@ function holdfast_apply_pairs($text, $pairs) {
  * @param string $passphrase
  * @return true|string True, or an error string.
  */
-function holdfast_encrypt_file($source, $dest, $passphrase) {
+/**
+ * @param resource $out
+ * @param string $key
+ * @param string $header
+ * @param int $index
+ * @param string $plain
+ * @param bool $final
+ * @return bool
+ */
+function vault_warp_write_chunk($out, $key, $header, $index, $plain, $final) {
+    $flag = $final ? chr(1) : chr(0);
+    $iv = random_bytes(12);
+    $tag = '';
+    $aad = $header . pack('N', $index) . $flag;
+    $cipher = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, $aad);
+    if ($cipher === false || strlen($tag) !== 16) {
+        return false;
+    }
+    fwrite($out, $iv);
+    fwrite($out, $flag);
+    fwrite($out, pack('N', strlen($cipher)));
+    fwrite($out, $cipher);
+    fwrite($out, $tag);
+    return true;
+}
+
+function vault_warp_encrypt_file($source, $dest, $passphrase) {
     if (!function_exists('openssl_encrypt')) {
         return 'PHP openssl is not available, so the database archive cannot be encrypted.';
     }
@@ -114,33 +190,62 @@ function holdfast_encrypt_file($source, $dest, $passphrase) {
     $in = fopen($source, 'rb');
     $out = fopen($dest, 'wb');
     if (!$in || !$out) {
+        if (is_resource($in)) {
+            fclose($in);
+        }
+        vault_warp_private_end($out, $dest, true);
         return 'Could not open the database archive for encryption.';
     }
-    $salt = random_bytes(16);
-    $key = hash_pbkdf2('sha256', $passphrase, $salt, 120000, 32, true);
-    fwrite($out, "HFENC1\n");
-    fwrite($out, $salt);
-    fwrite($out, pack('N', 1048576));
+    $chunk = 1048576;
+    $key = '';
+    $header = '';
+    if (function_exists('sodium_crypto_pwhash')) {
+        try {
+            $ops = SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE;
+            $mem = SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE;
+            $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
+            $stretched = sodium_crypto_pwhash(32, $passphrase, $salt, $ops, $mem, SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13);
+            if (is_string($stretched) && strlen($stretched) === 32) {
+                $key = $stretched;
+                $header = "HFENC2\n" . chr(2) . pack('N', $ops) . pack('N', $mem) . $salt . pack('N', $chunk);
+            }
+        } catch (Exception $e) {
+            $key = '';
+        }
+    }
+    if ($key === '') {
+        $salt = random_bytes(16);
+        $key = hash_pbkdf2('sha256', $passphrase, $salt, 600000, 32, true);
+        $header = "HFENC2\n" . chr(1) . pack('N', 600000) . $salt . pack('N', $chunk);
+    }
+    fwrite($out, $header);
+    $index = 0;
+    $pending = null;
     while (!feof($in)) {
-        $plain = fread($in, 1048576);
+        $plain = fread($in, $chunk);
         if ($plain === '' || $plain === false) {
             break;
         }
-        $iv = random_bytes(12);
-        $tag = '';
-        $cipher = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
-        if ($cipher === false || strlen($tag) !== 16) {
-            fclose($in);
-            fclose($out);
-            return 'Encryption failed while writing the database archive.';
+        if ($pending !== null) {
+            if (!vault_warp_write_chunk($out, $key, $header, $index, $pending, false)) {
+                fclose($in);
+                vault_warp_private_end($out, $dest, true);
+                return 'Encryption failed while writing the database archive.';
+            }
+            $index++;
         }
-        fwrite($out, $iv);
-        fwrite($out, pack('N', strlen($cipher)));
-        fwrite($out, $cipher);
-        fwrite($out, $tag);
+        $pending = $plain;
+    }
+    if ($pending === null) {
+        $pending = '';
+    }
+    if (!vault_warp_write_chunk($out, $key, $header, $index, $pending, true)) {
+        fclose($in);
+        vault_warp_private_end($out, $dest, true);
+        return 'Encryption failed while writing the database archive.';
     }
     fclose($in);
-    fclose($out);
+    vault_warp_private_end($out, $dest, false);
     return true;
 }
 
@@ -150,27 +255,28 @@ function holdfast_encrypt_file($source, $dest, $passphrase) {
  * @param string $passphrase
  * @return true|string
  */
-function holdfast_decrypt_file($source, $dest, $passphrase) {
-    if (!function_exists('openssl_decrypt')) {
-        return 'PHP openssl is not available, so this archive cannot be decrypted.';
-    }
-    $in = fopen($source, 'rb');
-    $out = fopen($dest, 'wb');
-    if (!$in || !$out) {
-        return 'Could not open the encrypted archive.';
-    }
-    $magic = fread($in, 7);
-    if ($magic !== "HFENC1\n") {
-        fclose($in);
-        fclose($out);
-        return 'This file is not a Holdfast encrypted archive.';
-    }
+/**
+ * @param resource $in
+ * @param resource $out
+ * @param string $source
+ * @param string $dest
+ * @param string $passphrase
+ * @return true|string
+ */
+function vault_warp_decrypt_hfenc1($in, $out, $source, $dest, $passphrase) {
+    unset($source);
     $salt = fread($in, 16);
-    $chunk_info = unpack('Nsize', fread($in, 4));
-    $chunk_size = isset($chunk_info['size']) ? (int) $chunk_info['size'] : 0;
-    if (strlen($salt) !== 16 || $chunk_size < 1 || $chunk_size > 8388608) {
+    $size_bytes = fread($in, 4);
+    if (!is_string($salt) || strlen($salt) !== 16 || !is_string($size_bytes) || strlen($size_bytes) !== 4) {
         fclose($in);
-        fclose($out);
+        vault_warp_private_end($out, $dest, true);
+        return 'The encrypted archive header is unreadable.';
+    }
+    $chunk_info = unpack('Nsize', $size_bytes);
+    $chunk_size = isset($chunk_info['size']) ? (int) $chunk_info['size'] : 0;
+    if ($chunk_size < 1 || $chunk_size > 8388608) {
+        fclose($in);
+        vault_warp_private_end($out, $dest, true);
         return 'The encrypted archive header is unreadable.';
     }
     $key = hash_pbkdf2('sha256', $passphrase, $salt, 120000, 32, true);
@@ -181,30 +287,199 @@ function holdfast_decrypt_file($source, $dest, $passphrase) {
         }
         if (strlen($iv) !== 12) {
             fclose($in);
-            fclose($out);
+            vault_warp_private_end($out, $dest, true);
             return 'The encrypted archive ended early.';
         }
-        $len_info = unpack('Nsize', fread($in, 4));
+        $len_bytes = fread($in, 4);
+        if (!is_string($len_bytes) || strlen($len_bytes) !== 4) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive is incomplete.';
+        }
+        $len_info = unpack('Nsize', $len_bytes);
         $clen = isset($len_info['size']) ? (int) $len_info['size'] : 0;
         $cipher = $clen > 0 ? fread($in, $clen) : '';
         $tag = fread($in, 16);
         if (strlen($cipher) !== $clen || strlen($tag) !== 16) {
             fclose($in);
-            fclose($out);
+            vault_warp_private_end($out, $dest, true);
             return 'The encrypted archive is incomplete.';
         }
         $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
         if ($plain === false) {
             fclose($in);
-            fclose($out);
+            vault_warp_private_end($out, $dest, true);
             return 'The passphrase did not decrypt this archive.';
         }
         fwrite($out, $plain);
     }
     fclose($in);
-    fclose($out);
+    vault_warp_private_end($out, $dest, false);
     return true;
 }
+
+/**
+ * @param resource $in
+ * @param resource $out
+ * @param string $source
+ * @param string $dest
+ * @param string $passphrase
+ * @return true|string
+ */
+function vault_warp_decrypt_hfenc2($in, $out, $source, $dest, $passphrase) {
+    $kdf = fread($in, 1);
+    $header = "HFENC2\n" . (is_string($kdf) ? $kdf : '');
+    $key = '';
+    $chunk_size = 0;
+    if ($kdf === chr(1)) {
+        $rounds_bytes = fread($in, 4);
+        $salt = fread($in, 16);
+        $chunk_bytes = fread($in, 4);
+        if (!is_string($rounds_bytes) || strlen($rounds_bytes) !== 4 || !is_string($salt) || strlen($salt) !== 16 || !is_string($chunk_bytes) || strlen($chunk_bytes) !== 4) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive header is unreadable.';
+        }
+        $rounds_info = unpack('Nsize', $rounds_bytes);
+        $chunk_info = unpack('Nsize', $chunk_bytes);
+        $rounds = isset($rounds_info['size']) ? (int) $rounds_info['size'] : 0;
+        $chunk_size = isset($chunk_info['size']) ? (int) $chunk_info['size'] : 0;
+        if ($rounds < 100000 || $rounds > 2000000 || $chunk_size < 1 || $chunk_size > 8388608) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive header is unreadable.';
+        }
+        $key = hash_pbkdf2('sha256', $passphrase, $salt, $rounds, 32, true);
+        $header .= $rounds_bytes . $salt . $chunk_bytes;
+    } elseif ($kdf === chr(2)) {
+        $ops_bytes = fread($in, 4);
+        $mem_bytes = fread($in, 4);
+        $salt = fread($in, 16);
+        $chunk_bytes = fread($in, 4);
+        if (!is_string($ops_bytes) || strlen($ops_bytes) !== 4 || !is_string($mem_bytes) || strlen($mem_bytes) !== 4 || !is_string($salt) || strlen($salt) !== 16 || !is_string($chunk_bytes) || strlen($chunk_bytes) !== 4 || !function_exists('sodium_crypto_pwhash')) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive header is unreadable.';
+        }
+        $ops_info = unpack('Nsize', $ops_bytes);
+        $mem_info = unpack('Nsize', $mem_bytes);
+        $chunk_info = unpack('Nsize', $chunk_bytes);
+        $ops = isset($ops_info['size']) ? (int) $ops_info['size'] : 0;
+        $mem = isset($mem_info['size']) ? (int) $mem_info['size'] : 0;
+        $chunk_size = isset($chunk_info['size']) ? (int) $chunk_info['size'] : 0;
+        if ($ops < 1 || $ops > 16 || $mem < 8388608 || $mem > 1073741824 || $chunk_size < 1 || $chunk_size > 8388608) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive header is unreadable.';
+        }
+        try {
+            $stretched = sodium_crypto_pwhash(32, $passphrase, $salt, $ops, $mem, SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13);
+        } catch (Exception $e) {
+            $stretched = false;
+        }
+        if (!is_string($stretched) || strlen($stretched) !== 32) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The passphrase did not decrypt this archive.';
+        }
+        $key = $stretched;
+        $header .= $ops_bytes . $mem_bytes . $salt . $chunk_bytes;
+    } else {
+        fclose($in);
+        vault_warp_private_end($out, $dest, true);
+        return 'The encrypted archive header is unreadable.';
+    }
+    $index = 0;
+    $saw_final = false;
+    $file_size = filesize($source);
+    while (true) {
+        $iv = fread($in, 12);
+        if ($iv === '' || $iv === false) {
+            break;
+        }
+        if (strlen($iv) !== 12) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive ended early.';
+        }
+        $flag = fread($in, 1);
+        $len_bytes = fread($in, 4);
+        if (!is_string($flag) || strlen($flag) !== 1 || !is_string($len_bytes) || strlen($len_bytes) !== 4) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive is incomplete.';
+        }
+        $len_info = unpack('Nsize', $len_bytes);
+        $clen = isset($len_info['size']) ? (int) $len_info['size'] : 0;
+        if ($clen < 0 || $clen > $chunk_size + 32) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive is incomplete.';
+        }
+        $cipher = $clen > 0 ? fread($in, $clen) : '';
+        $tag = fread($in, 16);
+        if (!is_string($cipher) || strlen($cipher) !== $clen || !is_string($tag) || strlen($tag) !== 16) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive is incomplete.';
+        }
+        $pos = ftell($in);
+        $at_end = is_int($pos) && is_int($file_size) && $pos >= $file_size;
+        $final = (ord($flag) & 1) === 1;
+        if ($final !== $at_end) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The encrypted archive ended early.';
+        }
+        $aad = $header . pack('N', $index) . $flag;
+        $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, $aad);
+        if ($plain === false) {
+            fclose($in);
+            vault_warp_private_end($out, $dest, true);
+            return 'The passphrase did not decrypt this archive.';
+        }
+        fwrite($out, $plain);
+        $saw_final = $final;
+        $index++;
+        if ($final) {
+            break;
+        }
+    }
+    if (!$saw_final) {
+        fclose($in);
+        vault_warp_private_end($out, $dest, true);
+        return 'The encrypted archive ended early.';
+    }
+    fclose($in);
+    vault_warp_private_end($out, $dest, false);
+    return true;
+}
+
+function vault_warp_decrypt_file($source, $dest, $passphrase) {
+    if (!function_exists('openssl_decrypt')) {
+        return 'PHP openssl is not available, so this archive cannot be decrypted.';
+    }
+    $in = fopen($source, 'rb');
+    $out = fopen($dest, 'wb');
+    if (!$in || !$out) {
+        if (is_resource($in)) {
+            fclose($in);
+        }
+        vault_warp_private_end($out, $dest, true);
+        return 'Could not open the encrypted archive.';
+    }
+    $magic = fread($in, 7);
+    if ($magic === "HFENC2\n") {
+        return vault_warp_decrypt_hfenc2($in, $out, $source, $dest, $passphrase);
+    }
+    if ($magic === "HFENC1\n") {
+        return vault_warp_decrypt_hfenc1($in, $out, $source, $dest, $passphrase);
+    }
+    fclose($in);
+    vault_warp_private_end($out, $dest, true);
+    return 'This file is not a Vault Warp encrypted archive.';
+}
+
 
 /**
  * Decide which backup ids to delete.
@@ -216,7 +491,7 @@ function holdfast_decrypt_file($source, $dest, $passphrase) {
  * @param array<int, string> $protected_ids
  * @return array<int, string>
  */
-function holdfast_retention_plan($backups, $rules, $now, $protected_ids) {
+function vault_warp_retention_plan($backups, $rules, $now, $protected_ids) {
     $by_id = array();
     foreach ($backups as $row) {
         if (!empty($row['id'])) {
@@ -224,7 +499,7 @@ function holdfast_retention_plan($backups, $rules, $now, $protected_ids) {
         }
     }
     $ordered = array_values($by_id);
-    usort($ordered, 'holdfast_retention_sort');
+    usort($ordered, 'vault_warp_retention_sort');
     $keep = array();
     $mode = isset($rules['mode']) ? $rules['mode'] : 'count';
     if ($mode === 'age') {
@@ -288,7 +563,7 @@ function holdfast_retention_plan($backups, $rules, $now, $protected_ids) {
  * @param array<string, mixed> $b
  * @return int
  */
-function holdfast_retention_sort($a, $b) {
+function vault_warp_retention_sort($a, $b) {
     $at = isset($a['time']) ? (int) $a['time'] : 0;
     $bt = isset($b['time']) ? (int) $b['time'] : 0;
     if ($at === $bt) {
@@ -299,12 +574,13 @@ function holdfast_retention_sort($a, $b) {
 
 /**
  * Split the next complete SQL statement off a buffer.
- * Quotes and backslash escapes stay intact. Incomplete input returns null.
+ * Quotes, backslash escapes, and comments stay intact. A semicolon or quote inside a comment does not count.
+ * Incomplete input, including an unclosed block comment, returns null.
  *
  * @param string $buffer
  * @return array{0:?string,1:string}
  */
-function holdfast_sql_next($buffer) {
+function vault_warp_sql_next($buffer) {
     $len = strlen($buffer);
     $quote = '';
     $escape = false;
@@ -328,6 +604,20 @@ function holdfast_sql_next($buffer) {
             $quote = $ch;
             continue;
         }
+        if ($ch === '/' && $i + 1 < $len && $buffer[$i + 1] === '*') {
+            $end = strpos($buffer, '*/', $i + 2);
+            if ($end === false) {
+                return array(null, $buffer);
+            }
+            $i = $end + 1;
+            continue;
+        }
+        if ($ch === '#' || ($ch === '-' && $i + 1 < $len && $buffer[$i + 1] === '-' && ($i + 2 >= $len || strpos(" \t\r\n", $buffer[$i + 2]) !== false))) {
+            while ($i < $len && $buffer[$i] !== "\n") {
+                $i++;
+            }
+            continue;
+        }
         if ($ch === ';') {
             $statement = trim(substr($buffer, 0, $i));
             $rest = substr($buffer, $i + 1);
@@ -338,15 +628,315 @@ function holdfast_sql_next($buffer) {
 }
 
 /**
+ * Remove comments so a keyword check sees the statement MySQL would run.
+ * A MySQL executable comment or an unclosed block comment refuses the statement.
+ *
+ * @param string $sql
+ * @return string|null
+ */
+function vault_warp_sql_strip_comments($sql) {
+    $out = '';
+    $len = strlen($sql);
+    $quote = '';
+    $escape = false;
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $sql[$i];
+        if ($escape) {
+            $out .= $ch;
+            $escape = false;
+            continue;
+        }
+        if ($ch === '\\') {
+            $out .= $ch;
+            $escape = true;
+            continue;
+        }
+        if ($quote !== '') {
+            $out .= $ch;
+            if ($ch === $quote) {
+                $quote = '';
+            }
+            continue;
+        }
+        if ($ch === "'" || $ch === '"') {
+            $quote = $ch;
+            $out .= $ch;
+            continue;
+        }
+        if ($ch === '/' && $i + 1 < $len && $sql[$i + 1] === '*') {
+            if ($i + 2 < $len && $sql[$i + 2] === '!') {
+                return null;
+            }
+            $end = strpos($sql, '*/', $i + 2);
+            if ($end === false) {
+                return null;
+            }
+            $out .= ' ';
+            $i = $end + 1;
+            continue;
+        }
+        if ($ch === '#' || ($ch === '-' && $i + 1 < $len && $sql[$i + 1] === '-' && ($i + 2 >= $len || strpos(" \t\r\n", $sql[$i + 2]) !== false))) {
+            while ($i < $len && $sql[$i] !== "\n") {
+                $i++;
+            }
+            $out .= "\n";
+            continue;
+        }
+        $out .= $ch;
+    }
+    return $out;
+}
+
+/**
+ * Replace quoted strings and backtick names so a keyword search cannot see them.
+ *
+ * @param string $sql
+ * @return string|null Null when a quote is never closed.
+ */
+function vault_warp_sql_mask_literals($sql) {
+    $out = '';
+    $len = strlen($sql);
+    $i = 0;
+    while ($i < $len) {
+        $ch = $sql[$i];
+        if ($ch !== "'" && $ch !== '"' && $ch !== '`') {
+            $out .= $ch;
+            $i++;
+            continue;
+        }
+        $quote = $ch;
+        $i++;
+        $closed = false;
+        while ($i < $len) {
+            if ($sql[$i] === '\\' && $quote !== '`' && $i + 1 < $len) {
+                $i += 2;
+                continue;
+            }
+            if ($sql[$i] === $quote) {
+                $i++;
+                $closed = true;
+                break;
+            }
+            $i++;
+        }
+        if (!$closed) {
+            return null;
+        }
+        $out .= ' ';
+    }
+    return $out;
+}
+
+/**
+ * The text after VALUES ( may only be literals MySQL stores, not function calls or more SQL.
+ * The opening parenthesis of VALUES is already consumed, so depth starts at 1.
+ *
+ * @param string $tail
+ * @return bool
+ */
+function vault_warp_sql_insert_values_ok($tail) {
+    $len = strlen($tail);
+    $depth = 1;
+    $i = 0;
+    while ($i < $len) {
+        $ch = $tail[$i];
+        if ($ch === ' ' || $ch === "\t" || $ch === "\n" || $ch === "\r") {
+            $i++;
+            continue;
+        }
+        if ($ch === '(') {
+            $depth++;
+            $i++;
+            continue;
+        }
+        if ($ch === ')') {
+            $depth--;
+            if ($depth < 0) {
+                return false;
+            }
+            $i++;
+            continue;
+        }
+        if ($ch === ',') {
+            $i++;
+            continue;
+        }
+        if ($ch === "'") {
+            $i++;
+            $closed = false;
+            while ($i < $len) {
+                if ($tail[$i] === '\\' && $i + 1 < $len) {
+                    $i += 2;
+                    continue;
+                }
+                if ($tail[$i] === "'") {
+                    if ($i + 1 < $len && $tail[$i + 1] === "'") {
+                        $i += 2;
+                        continue;
+                    }
+                    $i++;
+                    $closed = true;
+                    break;
+                }
+                $i++;
+            }
+            if (!$closed) {
+                return false;
+            }
+            continue;
+        }
+        if (preg_match('/\GNULL\b/i', $tail, $match, 0, $i) || preg_match('/\G0x[0-9A-Fa-f]+\b/', $tail, $match, 0, $i) || preg_match('/\G-?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)\b/', $tail, $match, 0, $i)) {
+            $i += strlen($match[0]);
+            continue;
+        }
+        return false;
+    }
+    return $depth === 0;
+}
+
+/**
+ * CREATE TABLE is refused when a dangerous clause survives outside strings and identifiers.
+ *
  * @param string $sql
  * @return bool
  */
-function holdfast_sql_allowed($sql) {
-    $sql = ltrim($sql);
+function vault_warp_sql_create_safe($sql) {
+    $masked = vault_warp_sql_mask_literals($sql);
+    if ($masked === null) {
+        return false;
+    }
+    return !preg_match('/\bSELECT\b|\bDEFINER\b|\bDATA\s+DIRECTORY\b|\bINDEX\s+DIRECTORY\b|\bCONNECTION\s*=|\bENGINE\s*=\s*(?:FEDERATED|CONNECT)\b/i', $masked);
+}
+
+/**
+ * Only the statement shapes a Vault Warp dump writes. Table names must start with the prefix when one is given.
+ *
+ * @param string $sql
+ * @param string $prefix
+ * @return bool
+ */
+function vault_warp_sql_allowed($sql, $prefix = '') {
+    $sql = trim($sql);
     if ($sql === '' || strpos($sql, '--') === 0 || strpos($sql, '#') === 0) {
         return false;
     }
-    return (bool) preg_match('/^(SET|DROP|CREATE|INSERT|LOCK|UNLOCK|ALTER)\b/i', $sql);
+    $sql = vault_warp_sql_strip_comments($sql);
+    if ($sql === null) {
+        return false;
+    }
+    $sql = trim($sql);
+    $sql = rtrim($sql, "; \t\r\n");
+    if (preg_match('/^SET\s+(?:NAMES\s+[A-Za-z0-9_]+(?:\s+COLLATE\s+[A-Za-z0-9_]+)?|(?:foreign_key_checks|unique_checks)\s*=\s*[01])$/i', $sql)) {
+        return true;
+    }
+    if (preg_match('/^UNLOCK\s+TABLES$/i', $sql)) {
+        return true;
+    }
+    $table = '`([A-Za-z0-9_]+)`';
+    $patterns = array(
+        '/^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?' . $table . '$/i',
+        '/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?' . $table . '\s*\(/i',
+        '/^INSERT\s+(?:IGNORE\s+)?INTO\s+' . $table . '\s*(?:\((?:\s*`[A-Za-z0-9_]+`\s*,?)+\)\s*)?VALUES\s*\(/i',
+        '/^LOCK\s+TABLES\s+' . $table . '\s+WRITE$/i',
+        '/^ALTER\s+TABLE\s+' . $table . '\s+(?:DISABLE|ENABLE)\s+KEYS$/i',
+    );
+    foreach ($patterns as $pattern) {
+        if (!preg_match($pattern, $sql, $match, PREG_OFFSET_CAPTURE)) {
+            continue;
+        }
+        if ($prefix !== '' && strpos($match[1][0], $prefix) !== 0) {
+            return false;
+        }
+        if (stripos($sql, 'INSERT') === 0) {
+            $end = $match[0][1] + strlen($match[0][0]);
+            return vault_warp_sql_insert_values_ok(substr($sql, $end));
+        }
+        if (stripos($sql, 'CREATE') === 0) {
+            return vault_warp_sql_create_safe($sql);
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Site copy may only fetch from a public HTTPS address. Blocks loopback, private, link-local, and reserved hosts.
+ *
+ * @param string $url
+ * @return bool
+ */
+function vault_warp_public_https_url($url) {
+    $parts = function_exists('wp_parse_url') ? wp_parse_url((string) $url) : parse_url((string) $url);
+    if (!is_array($parts) || empty($parts['scheme']) || strtolower((string) $parts['scheme']) !== 'https' || empty($parts['host'])) {
+        return false;
+    }
+    if (!empty($parts['user']) || !empty($parts['pass'])) {
+        return false;
+    }
+    if (isset($parts['port']) && (int) $parts['port'] !== 443) {
+        return false;
+    }
+    $host = trim((string) $parts['host'], '[]');
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        $addresses = array($host);
+    } else {
+        $addresses = gethostbynamel($host);
+        if (function_exists('dns_get_record')) {
+            $six = @dns_get_record($host, DNS_AAAA);
+            if (is_array($six)) {
+                foreach ($six as $record) {
+                    if (!empty($record['ipv6'])) {
+                        $addresses = is_array($addresses) ? $addresses : array();
+                        $addresses[] = $record['ipv6'];
+                    }
+                }
+            }
+        }
+    }
+    if (!is_array($addresses) || !$addresses) {
+        return false;
+    }
+    foreach ($addresses as $address) {
+        if (!filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * A zip entry name that stays inside the folder it is unpacked into.
+ *
+ * @param string $name
+ * @return bool
+ */
+function vault_warp_safe_entry_name($name) {
+    $name = str_replace('\\', '/', (string) $name);
+    if ($name === '' || strpos($name, "\0") !== false || $name[0] === '/' || substr($name, -1) === '/' || preg_match('/^[A-Za-z]:/', $name)) {
+        return false;
+    }
+    foreach (explode('/', $name) as $segment) {
+        if ($segment === '' || $segment === '.' || $segment === '..') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * True when a zip entry is stored as a symbolic link.
+ *
+ * @param ZipArchive $zip
+ * @param int $index
+ * @return bool
+ */
+function vault_warp_zip_entry_is_link($zip, $index) {
+    $opsys = 0;
+    $attr = 0;
+    if (!$zip->getExternalAttributesIndex($index, $opsys, $attr)) {
+        return false;
+    }
+    return $opsys === ZipArchive::OPSYS_UNIX && (($attr >> 16) & 0170000) === 0120000;
 }
 
 /**
@@ -355,7 +945,7 @@ function holdfast_sql_allowed($sql) {
  * @param string $path
  * @return string
  */
-function holdfast_s3_encode_path($path) {
+function vault_warp_s3_encode_path($path) {
     $parts = explode('/', $path);
     $out = array();
     foreach ($parts as $part) {
@@ -377,11 +967,11 @@ function holdfast_s3_encode_path($path) {
  * @param string $amzdate
  * @return array<string, string>
  */
-function holdfast_s3_sign($method, $url, $headers, $payload_hash, $region, $access_key, $secret, $amzdate) {
+function vault_warp_s3_sign($method, $url, $headers, $payload_hash, $region, $access_key, $secret, $amzdate) {
     $parts = parse_url($url);
     $host = isset($parts['host']) ? $parts['host'] : '';
     $path = isset($parts['path']) ? $parts['path'] : '/';
-    $path = holdfast_s3_encode_path($path);
+    $path = vault_warp_s3_encode_path($path);
     $query_pairs = array();
     if (!empty($parts['query'])) {
         foreach (explode('&', $parts['query']) as $piece) {
@@ -395,7 +985,7 @@ function holdfast_s3_sign($method, $url, $headers, $payload_hash, $region, $acce
             );
         }
     }
-    usort($query_pairs, 'holdfast_s3_query_sort');
+    usort($query_pairs, 'vault_warp_s3_query_sort');
     $canon_query = array();
     foreach ($query_pairs as $pair) {
         $canon_query[] = $pair[0] . '=' . $pair[1];
@@ -433,7 +1023,7 @@ function holdfast_s3_sign($method, $url, $headers, $payload_hash, $region, $acce
  * @param array{0:string,1:string} $b
  * @return int
  */
-function holdfast_s3_query_sort($a, $b) {
+function vault_warp_s3_query_sort($a, $b) {
     if ($a[0] === $b[0]) {
         return strcmp($a[1], $b[1]);
     }
@@ -444,7 +1034,7 @@ function holdfast_s3_query_sort($a, $b) {
  * @param string $name
  * @return bool
  */
-function holdfast_safe_filename($name) {
+function vault_warp_safe_filename($name) {
     return (bool) preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/', $name);
 }
 
@@ -452,6 +1042,59 @@ function holdfast_safe_filename($name) {
  * @param string $id
  * @return bool
  */
-function holdfast_safe_id($id) {
+function vault_warp_safe_id($id) {
     return (bool) preg_match('/^hf-[A-Za-z0-9-]{8,80}$/', $id);
+}
+
+/**
+ * Short-lived share token. The destination reads the site address and passphrase
+ * from it. The source checks the whole token, so a changed copy is rejected.
+ *
+ * @param string $url
+ * @param string $passphrase
+ * @return string
+ */
+function vault_warp_share_token($url, $passphrase) {
+    $body = array(
+        'k' => bin2hex(random_bytes(16)),
+        'u' => $url,
+    );
+    if ($passphrase !== '') {
+        $body['p'] = $passphrase;
+    }
+    $json = wp_json_encode($body);
+    $encoded = rtrim(strtr(base64_encode((string) $json), '+/', '-_'), '=');
+    return 'hf1.' . $encoded;
+}
+
+/**
+ * @param string $token
+ * @return array{url:string,pass:string}
+ */
+function vault_warp_read_share_token($token) {
+    $empty = array('url' => '', 'pass' => '');
+    $token = preg_replace('/\s+/', '', (string) $token);
+    if (!is_string($token) || strpos($token, 'hf1.') !== 0) {
+        return $empty;
+    }
+    $encoded = substr($token, 4);
+    $pad = strlen($encoded) % 4;
+    if ($pad > 0) {
+        $encoded .= str_repeat('=', 4 - $pad);
+    }
+    $json = base64_decode(strtr($encoded, '-_', '+/'), true);
+    if (!is_string($json)) {
+        return $empty;
+    }
+    $data = json_decode($json, true);
+    if (!is_array($data) || empty($data['u']) || !is_string($data['u'])) {
+        return $empty;
+    }
+    $url = esc_url_raw($data['u']);
+    $parts = wp_parse_url($url);
+    if (empty($parts['scheme']) || strtolower((string) $parts['scheme']) !== 'https' || empty($parts['host'])) {
+        return $empty;
+    }
+    $pass = (isset($data['p']) && is_string($data['p'])) ? $data['p'] : '';
+    return array('url' => $url, 'pass' => $pass);
 }

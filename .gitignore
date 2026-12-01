@@ -5,3 +5,5 @@ data/
 *.db
 tests/tmp/
 *.log
+.cursor/
+dist/

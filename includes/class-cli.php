@@ -3,15 +3,15 @@
  * Purpose: WP-CLI commands for backup, list, and restore.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-26
- * Version: 1.0.0
+ * Modified: 2026-11-30
+ * Version: 1.2.0
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-class Holdfast_CLI {
+class Vault_Warp_CLI {
 
     /**
      * Copy the site now.
@@ -25,7 +25,7 @@ class Holdfast_CLI {
      * @param array<string, string> $assoc
      */
     public function backup($args, $assoc) {
-        $started = Holdfast_Job::start(array(
+        $started = Vault_Warp_Job::start(array(
             'type' => 'backup',
             'incremental' => isset($assoc['incremental']),
             'reason' => 'cli',
@@ -43,7 +43,7 @@ class Holdfast_CLI {
      */
     public function list_backups() {
         $rows = array();
-        foreach (Holdfast_Options::catalog() as $row) {
+        foreach (Vault_Warp_Options::catalog() as $row) {
             $rows[] = array(
                 'id' => isset($row['id']) ? $row['id'] : '',
                 'created' => isset($row['time']) ? gmdate('c', (int) $row['time']) : '',
@@ -65,7 +65,7 @@ class Holdfast_CLI {
      * ## OPTIONS
      *
      * <id>
-     * : Backup id from `wp holdfast list`.
+     * : Backup id from `wp vault-warp list`.
      *
      * [--components=<list>]
      * : Comma-separated: database,plugins,themes,uploads,extra
@@ -79,6 +79,9 @@ class Holdfast_CLI {
      * [--passphrase=<passphrase>]
      * : Required when the database archive is encrypted. Visible in the process list.
      *
+     * [--clean]
+     * : Remove files and tables the backup does not contain.
+     *
      * [--yes]
      * : Required. Restore replaces the current site.
      *
@@ -90,20 +93,21 @@ class Holdfast_CLI {
             WP_CLI::error('Add --yes to restore this backup over the current site.');
         }
         $id = isset($args[0]) ? $args[0] : '';
-        if (!holdfast_safe_id($id)) {
+        if (!vault_warp_safe_id($id)) {
             WP_CLI::error('That backup id is not valid.');
         }
-        $components = array('database', 'plugins', 'themes', 'uploads', 'extra');
+        $components = Vault_Warp_Job::default_components();
         if (!empty($assoc['components'])) {
             $components = array_map('trim', explode(',', $assoc['components']));
         }
-        $started = Holdfast_Job::start(array(
+        $started = Vault_Warp_Job::start(array(
             'type' => 'restore',
             'backup_id' => $id,
             'components' => $components,
             'old_url' => isset($assoc['old-url']) ? $assoc['old-url'] : '',
             'new_url' => isset($assoc['new-url']) ? $assoc['new-url'] : '',
             'passphrase' => isset($assoc['passphrase']) ? $assoc['passphrase'] : '',
+            'clean' => isset($assoc['clean']),
             'reason' => 'cli',
         ));
         if (is_wp_error($started)) {
@@ -116,7 +120,7 @@ class Holdfast_CLI {
         $guard = 0;
         while ($guard < 100000) {
             $guard++;
-            $job = get_option('holdfast_job');
+            $job = get_option('vault_warp_job');
             if (!is_array($job)) {
                 WP_CLI::success('Done.');
                 return;
@@ -124,8 +128,8 @@ class Holdfast_CLI {
             if ($job['phase'] === 'error') {
                 WP_CLI::error(isset($job['message']) ? $job['message'] : 'The job stopped.');
             }
-            Holdfast_Job::tick();
+            Vault_Warp_Job::tick();
         }
-        WP_CLI::error('The job is still running. Start it again with wp holdfast backup or wait for WP-Cron.');
+        WP_CLI::error('The job is still running. Start it again with wp vault-warp backup or wait for WP-Cron.');
     }
 }
