@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-01
- * Version: 1.4.5
+ * Version: 1.4.6
  */
 
 if (!defined('ABSPATH')) {
@@ -528,6 +528,7 @@ class Vault_Warp_Admin {
         $settings = Vault_Warp_Options::get();
         $pass = isset($_POST['setup_pass']) ? sanitize_key(wp_unslash($_POST['setup_pass'])) : 'keep';
         if ($pass === 'new') {
+            self::require_passphrase_download();
             $phrase = isset($_POST['setup_passphrase']) ? (string) wp_unslash($_POST['setup_passphrase']) : '';
             if ($phrase === '') {
                 self::back('Type a passphrase, or keep the saved one.');
@@ -596,7 +597,7 @@ class Vault_Warp_Admin {
             return;
         }
         $settings = Vault_Warp_Options::get();
-        echo '<div class="wrap vault-warp-wrap">';
+        echo '<div class="wrap vault-warp-wrap" data-home-url="' . esc_attr(home_url()) . '">';
         echo '<h1 class="vault-warp-title"><img class="vault-warp-logo" src="' . esc_url(plugins_url('assets/vault_warp_logo.jpeg', VAULT_WARP_FILE)) . '" alt="Vault Warp" /></h1>';
         echo '<p>Back up this site’s files and database. Restore that backup here, or on another WordPress site that has Vault Warp installed.</p>';
         self::flashes();
@@ -611,7 +612,7 @@ class Vault_Warp_Admin {
         echo '<div class="' . esc_attr(self::panel_class('backup')) . '" data-vault-warp-panel="backup">';
         self::backup_forms();
         echo '</div>';
-        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="vault-warp-settings-form">';
         wp_nonce_field('vault_warp_action');
         echo '<input type="hidden" name="action" value="vault_warp_save" />';
         self::schedule_panel($settings);
@@ -858,6 +859,7 @@ class Vault_Warp_Admin {
 
     public static function save() {
         self::guard();
+        self::require_passphrase_download();
         $result = Vault_Warp_Options::from_post(wp_unslash($_POST), Vault_Warp_Options::get());
         if (is_wp_error($result)) {
             self::back($result->get_error_message());
@@ -945,6 +947,7 @@ class Vault_Warp_Admin {
 
     public static function restore() {
         self::guard();
+        self::require_proceed();
         $id = isset($_POST['backup_id']) ? sanitize_text_field(wp_unslash($_POST['backup_id'])) : '';
         $components = array();
         if (!empty($_POST['components']) && is_array($_POST['components'])) {
@@ -1307,6 +1310,7 @@ class Vault_Warp_Admin {
 
     public static function pull() {
         self::guard();
+        self::require_proceed();
         $raw_key = isset($_POST['pull_key']) ? (string) wp_unslash($_POST['pull_key']) : '';
         $raw_key = preg_replace('/\s+/', '', $raw_key);
         $parsed = vault_warp_read_share_token(is_string($raw_key) ? $raw_key : '');
@@ -1431,7 +1435,7 @@ class Vault_Warp_Admin {
         echo '<p class="vault-warp-warn"><label><input type="checkbox" name="anonymize" value="1"' . checked(!empty($settings['anonymize']), true, false) . ' /> Rewrite user names, emails, and passwords in the backup.</label> This changes users and a few name fields in user meta. Comments, orders, and form entries keep their text. It is a blunt export, not a privacy audit.</p>';
         echo '<p class="vault-warp-warn"><label><input type="checkbox" name="encrypt" value="1"' . checked(!empty($settings['encrypt']), true, false) . ' /> Encrypt the database archive</label><br />';
         $pass_shown = !empty($settings['passphrase']) ? Vault_Warp_Options::PASSPHRASE_MASK : '';
-        echo '<label>Passphrase <input type="password" name="passphrase" value="' . esc_attr($pass_shown) . '" autocomplete="new-password" /></label> ';
+        echo '<label>Passphrase <input type="password" name="passphrase" id="vault-warp-passphrase" value="' . esc_attr($pass_shown) . '" autocomplete="new-password" data-mask="' . esc_attr(Vault_Warp_Options::PASSPHRASE_MASK) . '" /></label> ';
         echo '<label><input type="checkbox" name="clear_passphrase" value="1" /> Clear the saved passphrase</label><br />';
         echo 'Scheduled backups need the passphrase saved in the database. Anyone with that database can decrypt the archive. If you lose the passphrase, Vault Warp cannot restore the archive.</p>';
         submit_button('Save settings');
@@ -1950,6 +1954,11 @@ class Vault_Warp_Admin {
             echo '<p><label>Database passphrase <input type="password" name="restore_pass" value="" autocomplete="new-password" /></label></p>';
             echo '<p class="vault-warp-meta">Leave this blank to use the passphrase saved on the Files tab. Type one only when this backup used a different passphrase.</p>';
             echo '<p><label><input type="checkbox" name="clear_2fa" value="1" /> Turn off two-factor sign-in for administrators</label></p>';
+            echo '<div class="vault-warp-danger">';
+            echo '<p><strong>This restore overwrites this site.</strong> The parts you ticked are replaced by the backup. That cannot be undone from here.</p>';
+            echo '<p>Type PROCEED to continue. The restore does not start until that word is in the box.</p>';
+            echo '<p><label>Type PROCEED <input name="confirm_proceed" value="" autocomplete="off" spellcheck="false" /></label></p>';
+            echo '</div>';
             echo '<p class="vault-warp-meta">A copy from another address does this on its own. A restore of this site leaves two-factor sign-in in place unless you tick this.</p>';
             submit_button('Restore these parts', 'primary');
             echo ' <button type="button" class="button" id="vault-warp-restore-cancel">Cancel</button>';
@@ -2309,11 +2318,18 @@ class Vault_Warp_Admin {
         echo '<div class="vault-warp-role-panel' . ($role === 'destination' ? ' is-active' : '') . '" data-vault-warp-role-panel="destination">';
         echo '<h3>Destination</h3>';
         echo '<p>This site will be replaced by the backup. Paste the key from the source.</p>';
-        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="vault-warp-pull-form">';
         wp_nonce_field('vault_warp_action');
         echo '<input type="hidden" name="action" value="vault_warp_pull" />';
         echo '<label class="vault-warp-field">Key from that site<textarea name="pull_key" rows="3" required="required"></textarea></label>';
-        echo '<p class="vault-warp-meta">The key includes the source address and the database passphrase. Vault Warp downloads that backup and rewrites the address stored in it to ' . esc_html($here) . '.</p>';
+        echo '<div class="vault-warp-danger">';
+        echo '<p><strong>This copy replaces the destination. It cannot be undone.</strong></p>';
+        echo '<p>Source: <strong id="vault-warp-copy-source">Paste the key. The source address appears here.</strong></p>';
+        echo '<p>Destination: <strong>' . esc_html($here) . '</strong></p>';
+        echo '<p>The backup from the source overwrites this destination. Database rows and files in that backup replace what is here now. There is no undo.</p>';
+        echo '<p>Type PROCEED to continue. The copy does not start until that word is in the box.</p>';
+        echo '<p><label>Type PROCEED <input name="confirm_proceed" value="" autocomplete="off" spellcheck="false" /></label></p>';
+        echo '</div>';
         submit_button('Copy that backup onto this site');
         echo '</form></div></div>';
     }
@@ -2385,6 +2401,38 @@ class Vault_Warp_Admin {
                 continue;
             }
             echo '<div class="notice notice-info"><p>' . esc_html($message) . '</p></div>';
+        }
+    }
+
+    /**
+     * A new passphrase is saved only after the browser has downloaded the one-time file.
+     */
+    private static function require_passphrase_download() {
+        if (!empty($_POST['clear_passphrase'])) {
+            return;
+        }
+        $posted = isset($_POST['passphrase']) ? (string) wp_unslash($_POST['passphrase']) : '';
+        $phrase = ($posted !== '' && $posted !== Vault_Warp_Options::PASSPHRASE_MASK) ? $posted : '';
+        $setup_choice = isset($_POST['setup_pass']) ? sanitize_key(wp_unslash($_POST['setup_pass'])) : '';
+        if ($phrase === '' && $setup_choice === 'new') {
+            $phrase = isset($_POST['setup_passphrase']) ? (string) wp_unslash($_POST['setup_passphrase']) : '';
+        }
+        if ($phrase === '') {
+            return;
+        }
+        $flag = isset($_POST['passphrase_downloaded']) ? (string) wp_unslash($_POST['passphrase_downloaded']) : '';
+        if ($flag !== '1') {
+            self::back('Download the passphrase file before saving it. That download is offered once. Vault Warp cannot restore an encrypted database if the passphrase is lost.');
+        }
+    }
+
+    /**
+     * Restore and site copy stop unless the box contains PROCEED.
+     */
+    private static function require_proceed() {
+        $typed = isset($_POST['confirm_proceed']) ? trim((string) wp_unslash($_POST['confirm_proceed'])) : '';
+        if ($typed !== 'PROCEED') {
+            self::back('Type PROCEED in the box. Nothing was changed.');
         }
     }
 

@@ -2,8 +2,8 @@
  * Purpose: Layout for the Vault Warp tools screen.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-01
+ * Version: 1.4.6
  */
 
 .vault-warp-wrap,
@@ -264,6 +264,29 @@
     border-left: 4px solid var(--vw-warn);
     background: var(--vw-warn-bg);
     padding: 8px 12px;
+}
+
+.vault-warp-danger {
+    border: 3px solid var(--vw-warn);
+    background: var(--vw-warn-bg);
+    color: var(--vw-ink);
+    padding: 16px 18px;
+    margin: 16px 0;
+}
+
+.vault-warp-danger p {
+    margin: 0 0 10px;
+}
+
+.vault-warp-danger strong {
+    font-size: 1.05rem;
+}
+
+.vault-warp-danger input[name="confirm_proceed"] {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    width: 12em;
 }
 
 .vault-warp-test-result.is-ok {

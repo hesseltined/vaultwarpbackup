@@ -3,7 +3,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-01
- * Version: 1.4.5
+ * Version: 1.4.6
  */
 (function () {
     var tabs = document.querySelectorAll('.vault-warp-tab');
@@ -623,6 +623,15 @@
             if (!chosen.length) {
                 return;
             }
+            var proceedBox = restoreForm.querySelector('input[name="confirm_proceed"]');
+            if (!proceedBox || proceedBox.value !== 'PROCEED') {
+                event.preventDefault();
+                window.alert('Type PROCEED in the box. The restore was not started.');
+                if (proceedBox) {
+                    proceedBox.focus();
+                }
+                return;
+            }
             var prefixMode = restoreForm.querySelector('input[name="prefix_mode"]:checked');
             var prefixInput = restoreForm.querySelector('input[name="table_prefix"]');
             if (prefixMode && prefixMode.value === 'new') {
@@ -1195,6 +1204,186 @@
             });
         }
         showSetup();
+    }
+    function shareSource(raw) {
+        var token = (raw || '').replace(/\s+/g, '');
+        if (token.indexOf('hf1.') !== 0) {
+            return '';
+        }
+        var encoded = token.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+        while (encoded.length % 4) {
+            encoded += '=';
+        }
+        try {
+            var data = JSON.parse(atob(encoded));
+            if (data && typeof data.u === 'string' && /^https:\/\//i.test(data.u)) {
+                return data.u;
+            }
+        } catch (err) {
+            return '';
+        }
+        return '';
+    }
+    var pullForm = document.getElementById('vault-warp-pull-form');
+    if (pullForm) {
+        var pullKey = pullForm.querySelector('textarea[name="pull_key"]');
+        var pullSource = document.getElementById('vault-warp-copy-source');
+        function showPullSource() {
+            if (!pullSource) {
+                return;
+            }
+            var source = pullKey ? shareSource(pullKey.value) : '';
+            pullSource.textContent = source || 'Paste the key. The source address appears here.';
+        }
+        if (pullKey) {
+            pullKey.addEventListener('input', showPullSource);
+        }
+        pullForm.addEventListener('submit', function (event) {
+            showPullSource();
+            var box = pullForm.querySelector('input[name="confirm_proceed"]');
+            if (!box || box.value !== 'PROCEED') {
+                event.preventDefault();
+                window.alert('Type PROCEED in the box. The copy was not started.');
+                if (box) {
+                    box.focus();
+                }
+            }
+        });
+    }
+    function passphraseDownloadName(site) {
+        var host = 'site';
+        try {
+            host = new URL(site).hostname;
+        } catch (err) {
+            host = 'site';
+        }
+        host = host.replace(/[^A-Za-z0-9.-]/g, '') || 'site';
+        var day = new Date().toISOString().slice(0, 10);
+        return 'Vault-Warp-encryption-passphrase-' + host + '-' + day + '.txt';
+    }
+    function downloadPassphrase(site, phrase) {
+        var name = passphraseDownloadName(site);
+        var body = [
+            'Vault Warp encryption passphrase',
+            'Site: ' + site,
+            'Saved: ' + new Date().toISOString().slice(0, 10),
+            '',
+            'This download is offered once, when the passphrase is saved.',
+            'Keep this file off the server.',
+            'Vault Warp cannot restore an encrypted database if this passphrase is lost.',
+            '',
+            'Passphrase:',
+            phrase,
+            ''
+        ].join('\n');
+        var blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        return name;
+    }
+    function offerPassphraseDownload(form, phrase) {
+        if (form.getAttribute('data-pass-downloaded') === '1') {
+            return true;
+        }
+        var wrap = document.querySelector('.vault-warp-wrap');
+        var site = wrap ? (wrap.getAttribute('data-home-url') || '') : '';
+        var modal = document.createElement('div');
+        modal.className = 'vault-warp-modal';
+        var card = document.createElement('div');
+        card.className = 'vault-warp-modal-panel vault-warp-card vault-warp-danger';
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        var heading = document.createElement('h2');
+        heading.textContent = 'Download the encryption passphrase';
+        var lead = document.createElement('p');
+        lead.appendChild(document.createElement('strong')).textContent = 'This download is offered once.';
+        var keep = document.createElement('p');
+        keep.textContent = 'The file is for keeping off the server. Its name starts with Vault-Warp-encryption-passphrase. Vault Warp cannot restore an encrypted database if this passphrase is lost.';
+        var actions = document.createElement('p');
+        var download = document.createElement('button');
+        download.type = 'button';
+        download.className = 'button button-primary';
+        download.textContent = 'Download the passphrase file';
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'button';
+        cancel.textContent = 'Cancel';
+        cancel.style.marginLeft = '8px';
+        actions.appendChild(download);
+        actions.appendChild(cancel);
+        card.appendChild(heading);
+        card.appendChild(lead);
+        card.appendChild(keep);
+        card.appendChild(actions);
+        modal.appendChild(card);
+        document.body.appendChild(modal);
+        cancel.addEventListener('click', function () {
+            modal.remove();
+        });
+        download.addEventListener('click', function () {
+            var filename = downloadPassphrase(site, phrase);
+            var hidden = form.querySelector('input[name="passphrase_downloaded"]');
+            if (!hidden) {
+                hidden = document.createElement('input');
+                hidden.type = 'hidden';
+                hidden.name = 'passphrase_downloaded';
+                form.appendChild(hidden);
+            }
+            hidden.value = '1';
+            form.setAttribute('data-pass-downloaded', '1');
+            keep.textContent = 'Saved ' + filename + '. The passphrase is in that file. Keep it off the server. Saving the settings now.';
+            download.disabled = true;
+            window.setTimeout(function () {
+                modal.remove();
+                form.submit();
+            }, 400);
+        });
+        return false;
+    }
+    var settingsForm = document.getElementById('vault-warp-settings-form');
+    if (settingsForm) {
+        settingsForm.addEventListener('submit', function (event) {
+            var field = document.getElementById('vault-warp-passphrase');
+            var clear = settingsForm.querySelector('input[name="clear_passphrase"]');
+            if (!field || (clear && clear.checked)) {
+                return;
+            }
+            var phrase = field.value;
+            var mask = field.getAttribute('data-mask') || '';
+            if (phrase === '' || phrase === mask) {
+                return;
+            }
+            if (settingsForm.getAttribute('data-pass-downloaded') === '1') {
+                return;
+            }
+            event.preventDefault();
+            offerPassphraseDownload(settingsForm, phrase);
+        });
+    }
+    var setupForm = document.querySelector('form input[name="action"][value="vault_warp_setup"]');
+    if (setupForm) {
+        setupForm = setupForm.form;
+        setupForm.addEventListener('submit', function (event) {
+            if (event.submitter && event.submitter.name === 'setup_skip') {
+                return;
+            }
+            var choice = setupForm.querySelector('input[name="setup_pass"]:checked');
+            var field = setupForm.querySelector('input[name="setup_passphrase"]');
+            if (!choice || choice.value !== 'new' || !field || field.value === '') {
+                return;
+            }
+            if (setupForm.getAttribute('data-pass-downloaded') === '1') {
+                return;
+            }
+            event.preventDefault();
+            offerPassphraseDownload(setupForm, field.value);
+        });
     }
     var serverOpen = document.getElementById('vault-warp-server-open');
     var serverPanel = document.getElementById('vault-warp-server');
