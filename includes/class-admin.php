@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-01
- * Version: 1.4.3
+ * Version: 1.4.4
  */
 
 if (!defined('ABSPATH')) {
@@ -30,7 +30,7 @@ class Vault_Warp_Admin {
         add_action('admin_notices', array(__CLASS__, 'two_factor_notice'));
         add_action('admin_notices', array(__CLASS__, 'remnant_notice'));
         add_action('admin_post_vault_warp_dismiss_2fa', array(__CLASS__, 'dismiss_2fa'));
-        $actions = array('save', 'backup', 'restore', 'delete', 'download', 'upload', 'share', 'unshare', 'pull', 'dismiss', 'dismiss_status', 'log', 'audit', 'send', 'note', 'remnant_remove', 'remnant_keep', 'setup');
+        $actions = array('save', 'backup', 'restore', 'delete', 'download', 'upload', 'share', 'unshare', 'pull', 'dismiss', 'dismiss_status', 'log', 'audit', 'send', 'note', 'remnant_remove', 'remnant_keep', 'setup', 'migrate_updraft');
         foreach ($actions as $action) {
             add_action('admin_post_vault_warp_' . $action, array(__CLASS__, $action));
         }
@@ -354,9 +354,11 @@ class Vault_Warp_Admin {
      * @param array<string, mixed> $settings
      */
     private static function setup_wizard($settings) {
-        if (!get_option('vault_warp_setup')) {
+        $setup = get_option('vault_warp_setup');
+        if (!$setup) {
             return;
         }
+        $from_updraft = is_array($setup) && isset($setup['source']) && $setup['source'] === 'updraft';
         $schedules = Vault_Warp_Options::schedules();
         $schedule_key = isset($settings['schedule']) ? (string) $settings['schedule'] : 'off';
         $schedule_label = isset($schedules[$schedule_key]) ? $schedules[$schedule_key] : 'Never';
@@ -365,8 +367,20 @@ class Vault_Warp_Admin {
         $email = isset($settings['email']) ? (string) $settings['email'] : '';
         $has_pass = !empty($settings['passphrase']);
         echo '<div class="vault-warp-card vault-warp-setup" id="vault-warp-setup">';
-        echo '<h2>Review this copy</h2>';
-        echo '<p>These settings came from the other site. Walk through them before this copy starts making its own backups.</p>';
+        if ($from_updraft) {
+            echo '<h2>Review imported settings</h2>';
+            echo '<p>These settings were read from UpdraftPlus. Walk through them before Vault Warp uses them for its own backups.</p>';
+            if (!empty($setup['notes']) && is_array($setup['notes'])) {
+                echo '<ul>';
+                foreach ($setup['notes'] as $note) {
+                    echo '<li>' . esc_html((string) $note) . '</li>';
+                }
+                echo '</ul>';
+            }
+        } else {
+            echo '<h2>Review this copy</h2>';
+            echo '<p>These settings came from the other site. Walk through them before this copy starts making its own backups.</p>';
+        }
         echo '<p class="vault-warp-meta" id="vault-warp-setup-count">Step 1 of 4</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
         wp_nonce_field('vault_warp_action');
@@ -375,7 +389,9 @@ class Vault_Warp_Admin {
         echo '<div data-setup-step="1">';
         echo '<h3>Database passphrase</h3>';
         if ($has_pass) {
-            echo '<p>A passphrase is saved. It is the one from the other site. Backups already made with it still need that passphrase. New backups use whatever you choose here.</p>';
+            echo $from_updraft
+                ? '<p>A passphrase is saved. It is the one from UpdraftPlus. New Vault Warp backups can use it. UpdraftPlus archive files stay in their own format.</p>'
+                : '<p>A passphrase is saved. It is the one from the other site. Backups already made with it still need that passphrase. New backups use whatever you choose here.</p>';
         } else {
             echo '<p>No passphrase is saved. Turn encryption on only if new database backups should be encrypted.</p>';
         }
@@ -390,15 +406,15 @@ class Vault_Warp_Admin {
         if ($has_remote) {
             $suggested = self::suggested_folder($settings);
             $saved_login = (string) $settings['sftp_pass'] !== '' || (string) $settings['ftp_pass'] !== '' || (string) $settings['s3_secret'] !== '';
-            echo '<p>The other site sends backups here: <strong>' . esc_html($place) . '</strong></p>';
+            echo '<p>' . ($from_updraft ? 'Backups are sent here: ' : 'The other site sends backups here: ') . '<strong>' . esc_html($place) . '</strong></p>';
             if ($saved_login) {
-                echo '<p>The login came over with this copy, including the password. It is not shown here.</p>';
+                echo '<p>The login was copied, including the password. It is not shown here.</p>';
             } else {
-                echo '<p>The host came over, but no password was saved. Add it on the Remote storage tab before the next backup is sent.</p>';
+                echo '<p>The host was copied, but no password was saved. Add it on the Remote storage tab before the next backup is sent.</p>';
             }
-            echo '<label><input type="radio" name="setup_remote" value="path" checked /> Keep that login, and store this copy in its own folder</label>';
+            echo '<label><input type="radio" name="setup_remote" value="path"' . ($from_updraft ? '' : ' checked') . ' /> Keep that login, and store this copy in its own folder</label>';
             echo '<p><label>Folder <input type="text" name="setup_path" value="' . esc_attr($suggested) . '" class="regular-text" /></label></p>';
-            echo '<label><input type="radio" name="setup_remote" value="keep" /> Keep sending them to the other site’s folder</label>';
+            echo '<label><input type="radio" name="setup_remote" value="keep"' . ($from_updraft ? ' checked' : '') . ' /> ' . ($from_updraft ? 'Keep the imported folder' : 'Keep sending them to the other site’s folder') . '</label>';
             echo '<label><input type="radio" name="setup_remote" value="local" /> Keep new backups on this server only</label>';
             echo '<p class="vault-warp-meta">Saving checks that the login works. The password stays on the Remote storage tab.</p>';
         } else {
@@ -492,6 +508,15 @@ class Vault_Warp_Admin {
         $parts = explode('/', $trim);
         $parts[count($parts) - 1] = $host;
         return '/' . implode('/', $parts);
+    }
+
+    public static function migrate_updraft() {
+        self::guard();
+        $imported = Vault_Warp_Migrate::import();
+        if (is_wp_error($imported)) {
+            self::back($imported->get_error_message());
+        }
+        self::back('Imported the UpdraftPlus settings. Review the schedule, storage, and mail before Vault Warp uses them.');
     }
 
     public static function setup() {
@@ -2037,6 +2062,17 @@ class Vault_Warp_Admin {
             echo '</dl></section>';
         }
         echo '</div></div>';
+        echo '<div class="vault-warp-card"><h2>Product migration</h2>';
+        if (Vault_Warp_Migrate::available()) {
+            echo '<p>Read the schedule, retention, mail, and remote storage saved by UpdraftPlus. Vault Warp then opens the review so you can keep or change them before the next backup.</p>';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+            wp_nonce_field('vault_warp_action');
+            echo '<input type="hidden" name="action" value="vault_warp_migrate_updraft" />';
+            echo '<p><button type="submit" class="button button-primary">Import UpdraftPlus settings</button></p></form>';
+        } else {
+            echo '<p>UpdraftPlus settings were not found on this site.</p>';
+        }
+        echo '</div>';
         echo '<div class="vault-warp-card"><h2>Advanced</h2>';
         echo '<p>Updates install from GitHub releases of hesseltined/vaultwarpbackup when that release includes vault-warp.zip. Add <code>define(\'VAULT_WARP_AUTO_UPDATE\', false);</code> to wp-config.php to leave updates for the Plugins screen.</p>';
         echo '<p>Every backup, restore, site copy, remote send, settings save, and test is written here. Times are UTC. Passwords and keys are not stored. The screen shows the newest 400 lines. Download the file for the rest.</p>';

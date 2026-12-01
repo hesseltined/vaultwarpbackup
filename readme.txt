@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.3
+Stable tag: 1.4.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -57,6 +57,9 @@ The database is copied in full every time. After the first backup, later runs pa
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.4 =
+* Advanced, Product migration, copies an UpdraftPlus schedule, retention, and remote storage into Vault Warp, then opens the review wizard.
 
 = 1.4.3 =
 * Sites install newer releases from GitHub. The release asset is vault-warp.zip.

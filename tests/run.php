@@ -3,12 +3,13 @@
  * Purpose: Check URL replace, encryption, retention, and SQL splitting without WordPress.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-01
+ * Version: 1.4.4
  */
 
 define('ABSPATH', __DIR__ . '/');
 require dirname(__DIR__) . '/includes/lib.php';
+require dirname(__DIR__) . '/includes/class-migrate.php';
 
 $failed = 0;
 
@@ -138,6 +139,50 @@ $again = vault_warp_s3_sign(
 );
 vault_warp_test('s3 signature stable', $signed['authorization'] === $again['authorization']);
 vault_warp_test('s3 signature shape', (bool) preg_match('/Signature=[a-f0-9]{64}/', $signed['authorization']));
+
+$imported = Vault_Warp_Migrate::map(array(
+    'updraft_interval' => 'monthly',
+    'updraft_interval_database' => 'monthly',
+    'updraft_retain' => '2',
+    'updraft_retain_db' => '2',
+    'updraft_delete_local' => '1',
+    'updraft_email' => 'doug@yesitsmedoug.com',
+    'updraft_service' => 'ftp',
+    'updraft_ftp' => array(
+        'settings' => array(
+            'one' => array(
+                'host' => '10.250.0.14',
+                'user' => 'wpbackups',
+                'pass' => 'secret-pass',
+                'path' => '/WPBACKUPS/yesitsmedoug.com/',
+                'instance_enabled' => '1',
+            ),
+        ),
+    ),
+    'updraft_include_plugins' => '0',
+));
+vault_warp_test('updraft schedule monthly', $imported['settings']['schedule'] === 'monthly');
+vault_warp_test('updraft keeps two copies', $imported['settings']['retention_count'] === 2 && $imported['settings']['remote_retention_count'] === 2);
+vault_warp_test('updraft ftp folder', $imported['settings']['ftp_host'] === '10.250.0.14' && $imported['settings']['ftp_path'] === '/WPBACKUPS/yesitsmedoug.com/');
+vault_warp_test('updraft drops local copy', $imported['settings']['keep_local'] === 0 && $imported['settings']['destinations'] === array('ftp'));
+$shorter = Vault_Warp_Migrate::map(array(
+    'updraft_interval' => 'hourly',
+    'updraft_interval_database' => 'daily',
+    'updraft_service' => 's3,backblaze',
+    'updraft_s3' => array(
+        'settings' => array(
+            'one' => array(
+                'accesskey' => 'AKIA',
+                'secretkey' => 'secret',
+                'path' => 'bucket/prefix',
+                'instance_enabled' => '1',
+            ),
+        ),
+    ),
+));
+vault_warp_test('updraft shorter schedule', $shorter['settings']['schedule'] === '2h');
+vault_warp_test('updraft s3 bucket and prefix', $shorter['settings']['s3_bucket'] === 'bucket' && $shorter['settings']['s3_prefix'] === 'prefix');
+vault_warp_test('updraft notes skipped service', (bool) preg_match('/backblaze/', implode(' ', $shorter['notes'])));
 
 if ($failed > 0) {
     echo "$failed failed\n";
