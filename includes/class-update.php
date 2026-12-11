@@ -3,8 +3,8 @@
  * Purpose: Install newer Vault Warp releases from GitHub without wordpress.org.
  * Author: Doug Hesseltine
  * Created: 2026-12-01
- * Modified: 2026-12-01
- * Version: 1.0.0
+ * Modified: 2026-12-02
+ * Version: 1.1.0
  */
 
 if (!defined('ABSPATH')) {
@@ -132,6 +132,23 @@ class Vault_Warp_Update {
     }
 
     /**
+     * Drop the maintenance file this attempt created. A failed cron update
+     * otherwise leaves the public site on the WordPress maintenance screen.
+     *
+     * @param int $started Unix time just before the upgrader ran.
+     */
+    private static function release_maintenance($started) {
+        $path = ABSPATH . '.maintenance';
+        if (!is_file($path)) {
+            return;
+        }
+        $mtime = filemtime($path);
+        if ($mtime !== false && $mtime >= ($started - 2)) {
+            unlink($path);
+        }
+    }
+
+    /**
      * Install a newer release from the hourly schedule. Skips a running backup or restore.
      *
      * @return bool True when an install was attempted.
@@ -160,14 +177,21 @@ class Vault_Warp_Update {
         require_once ABSPATH . 'wp-admin/includes/plugin.php';
         delete_site_transient('update_plugins');
         wp_update_plugins();
-        $upgrader = new Plugin_Upgrader(new Automatic_Upgrader_Skin());
+        $started = time();
+        $skin = new Automatic_Upgrader_Skin();
+        $upgrader = new Plugin_Upgrader($skin);
         $result = $upgrader->upgrade(plugin_basename(VAULT_WARP_FILE));
+        self::release_maintenance($started);
         if ($result === true) {
             delete_option('vault_warp_update_try');
             Vault_Warp_Log::write('Installed Vault Warp ' . $release['version'] . '.');
             return true;
         }
-        $message = is_wp_error($result) ? $result->get_error_message() : 'The updater did not replace the plugin.';
+        $message = is_wp_error($result) ? $result->get_error_message() : '';
+        if ($message === '') {
+            $notes = $skin->get_upgrade_messages();
+            $message = $notes ? (string) end($notes) : 'The updater did not replace the plugin.';
+        }
         Vault_Warp_Log::write('Vault Warp update did not finish. ' . $message);
         return true;
     }

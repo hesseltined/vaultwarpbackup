@@ -3,8 +3,8 @@
  * Purpose: Copy UpdraftPlus schedule, retention, and remote storage into Vault Warp settings.
  * Author: Doug Hesseltine
  * Created: 2026-12-01
- * Modified: 2026-12-01
- * Version: 1.0.0
+ * Modified: 2026-12-10
+ * Version: 1.0.1
  */
 
 if (!defined('ABSPATH')) {
@@ -168,14 +168,17 @@ class Vault_Warp_Migrate {
         $count = max($files, $database);
         if ($count < 1) {
             $count = 100;
-            $notes[] = 'UpdraftPlus was set to keep every backup. Vault Warp keeps 100, which is its maximum.';
+            $notes[] = 'UpdraftPlus was set to keep every backup. Vault Warp keeps 100 days of backups.';
         }
+        $days = min(3650, $count);
         foreach (array('', 'remote_') as $prefix) {
-            $settings[$prefix . 'retention_mode'] = 'count';
-            $settings[$prefix . 'retention_count'] = min(100, $count);
+            $settings[$prefix . 'retention_daily'] = $days;
+            $settings[$prefix . 'retention_weekly'] = 0;
+            $settings[$prefix . 'retention_monthly'] = 0;
+            $settings[$prefix . 'retention_yearly'] = 0;
         }
         if (!empty($saved['updraft_retain_extrarules']) && is_array($saved['updraft_retain_extrarules'])) {
-            $notes[] = 'Extra UpdraftPlus retention rules were not copied. The keep count was copied.';
+            $notes[] = 'Extra UpdraftPlus retention rules were not copied. The keep count became that many days of backups.';
         }
     }
 

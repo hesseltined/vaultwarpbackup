@@ -3,8 +3,8 @@
  * Purpose: Settings, backup, restore, and transfer screens for Vault Warp.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.6
+ * Modified: 2026-12-10
+ * Version: 1.4.9
  */
 
 if (!defined('ABSPATH')) {
@@ -1387,7 +1387,15 @@ class Vault_Warp_Admin {
         echo '<p><label><input type="checkbox" name="incremental_default" value="1"' . checked(!empty($settings['incremental_default']), true, false) . ' /> On a scheduled run, copy the whole database and only the files that changed. The first run copies every file.</label></p>';
         echo '<p><label><input type="checkbox" name="preupdate" value="1"' . checked(!empty($settings['preupdate']), true, false) . ' /> Take a full backup before WordPress, a plugin, or a theme updates. The update waits up to 90 seconds. This backup runs when an update starts.</label></p>';
         echo '<h3>How many copies to keep</h3>';
-        echo '<p>After a backup finishes, Vault Warp deletes copies that fall outside the rule you pick. This server and the remote each have their own rule.</p>';
+        echo '<p>After a backup finishes, Vault Warp deletes copies that fall outside these counts. This server and the remote each have their own counts. A backup stays when any count still includes it. The newest backup is always kept.</p>';
+        echo '<p>Daily keeps every backup for that many days, so a run several times a day can still be restored. Weekly, monthly, and yearly each keep the newest backup from that period. Together they cover a recent day, a week, a month, and a year.</p>';
+        echo '<p><label>Retention rule <select id="vault-warp-retention-preset">';
+        echo '<option value="">Custom</option>';
+        foreach (Vault_Warp_Options::retention_presets() as $id => $preset) {
+            echo '<option value="' . esc_attr($id) . '" data-local="' . esc_attr(implode(',', $preset['local'])) . '" data-remote="' . esc_attr(implode(',', $preset['remote'])) . '">' . esc_html($preset['label']) . '</option>';
+        }
+        echo '</select></label></p>';
+        echo '<p id="vault-warp-retention-preset-note">Choosing a rule fills the counts on this server and on the remote. Change any number after that and the rule becomes Custom.</p>';
         echo '<h4>On this server</h4>';
         self::retention_fields('retention', $settings);
         echo '<h4>On the remote</h4>';
@@ -1563,12 +1571,17 @@ class Vault_Warp_Admin {
      * @param array<string, mixed> $settings
      */
     private static function retention_fields($prefix, $settings) {
-        $mode = isset($settings[$prefix . '_mode']) ? $settings[$prefix . '_mode'] : 'count';
-        $count = isset($settings[$prefix . '_count']) ? $settings[$prefix . '_count'] : 5;
-        $days = isset($settings[$prefix . '_daily_days']) ? $settings[$prefix . '_daily_days'] : 7;
-        $weeks = isset($settings[$prefix . '_weekly_weeks']) ? $settings[$prefix . '_weekly_weeks'] : 4;
-        echo '<p><label><input type="radio" name="' . esc_attr($prefix . '_mode') . '" value="count"' . checked($mode, 'count', false) . ' /> Keep the newest</label> <input type="number" min="1" max="100" name="' . esc_attr($prefix . '_count') . '" value="' . esc_attr((string) $count) . '" /> backups.</p>';
-        echo '<p><label><input type="radio" name="' . esc_attr($prefix . '_mode') . '" value="age"' . checked($mode, 'age', false) . ' /> Keep every backup from the last</label> <input type="number" min="1" max="365" name="' . esc_attr($prefix . '_daily_days') . '" value="' . esc_attr((string) $days) . '" /> days. After that, keep one backup per week for <input type="number" min="0" max="104" name="' . esc_attr($prefix . '_weekly_weeks') . '" value="' . esc_attr((string) $weeks) . '" /> weeks.</p>';
+        $fields = array(
+            'daily' => array('Daily backups to keep', 3650),
+            'weekly' => array('Weekly backups to keep', 520),
+            'monthly' => array('Monthly backups to keep', 240),
+            'yearly' => array('Yearly backups to keep', 50),
+        );
+        foreach ($fields as $tier => $field) {
+            $key = $prefix . '_' . $tier;
+            $value = isset($settings[$key]) ? (int) $settings[$key] : 0;
+            echo '<p><label>' . esc_html($field[0]) . ' <input type="number" min="0" max="' . (int) $field[1] . '" name="' . esc_attr($key) . '" value="' . esc_attr((string) $value) . '" /></label></p>';
+        }
     }
 
     /**
@@ -2124,6 +2137,12 @@ class Vault_Warp_Admin {
         } else {
             echo '<p>UpdraftPlus settings were not found on this site.</p>';
         }
+        echo '</div>';
+        echo '<div class="vault-warp-card"><h2>License and data</h2>';
+        echo '<p>Vault Warp is free software under the <a href="https://www.gnu.org/licenses/gpl-2.0.html">GNU General Public License, version 2 or later</a>.</p>';
+        echo '<p>It stores backups of this site’s files and database, the settings you save here, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.</p>';
+        echo '<p>A backup contains whatever this site stores, including personal data. If people in the EU or California use this site, you decide why those backups exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.</p>';
+        echo '<p>Encrypt the database archive on the Files tab if that copy should not be readable. There is no way to restore that archive without the passphrase.</p>';
         echo '</div>';
         echo '<div class="vault-warp-card"><h2>Advanced</h2>';
         echo '<p>Updates install from GitHub releases of hesseltined/vaultwarpbackup when that release includes vault-warp.zip. Add <code>define(\'VAULT_WARP_AUTO_UPDATE\', false);</code> to wp-config.php to leave updates for the Plugins screen.</p>';

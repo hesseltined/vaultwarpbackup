@@ -3,8 +3,8 @@
  * Purpose: Check URL replace, encryption, retention, and SQL splitting without WordPress.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.5
+ * Modified: 2026-12-10
+ * Version: 1.4.8
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -112,15 +112,29 @@ vault_warp_test('bundle cap ratio', vault_warp_bundle_byte_cap(1000000, 85899345
 vault_warp_test('bundle cap absolute', vault_warp_bundle_byte_cap(500000000, 8589934592) === 8589934592);
 vault_warp_test('bundle cap tiny absolute', vault_warp_bundle_byte_cap(100, 10) === 10);
 
-$now = 1_700_000_000;
+$now = strtotime('2026-06-15 12:00:00 UTC');
+$stamp = function ($text) {
+    return strtotime($text . ' UTC');
+};
 $backups = array(
-    array('id' => 'new', 'time' => $now - 100, 'parent_id' => '', 'incremental' => 0),
-    array('id' => 'mid', 'time' => $now - 5000, 'parent_id' => '', 'incremental' => 0),
-    array('id' => 'child', 'time' => $now - 200, 'parent_id' => 'old', 'incremental' => 1),
-    array('id' => 'old', 'time' => $now - 90000, 'parent_id' => '', 'incremental' => 0),
+    array('id' => 'today-late', 'time' => $stamp('2026-06-15 09:00:00'), 'parent_id' => ''),
+    array('id' => 'today-early', 'time' => $stamp('2026-06-15 01:00:00'), 'parent_id' => ''),
+    array('id' => 'week-new', 'time' => $stamp('2026-06-05 12:00:00'), 'parent_id' => ''),
+    array('id' => 'week-old', 'time' => $stamp('2026-06-04 12:00:00'), 'parent_id' => ''),
+    array('id' => 'month-new', 'time' => $stamp('2026-05-06 12:00:00'), 'parent_id' => ''),
+    array('id' => 'month-old', 'time' => $stamp('2026-05-01 12:00:00'), 'parent_id' => ''),
+    array('id' => 'year-new', 'time' => $stamp('2025-08-01 12:00:00'), 'parent_id' => ''),
+    array('id' => 'year-old', 'time' => $stamp('2025-02-01 12:00:00'), 'parent_id' => ''),
+    array('id' => 'child', 'time' => $stamp('2026-06-15 08:00:00'), 'parent_id' => 'ancient'),
+    array('id' => 'ancient', 'time' => $stamp('2020-01-01 12:00:00'), 'parent_id' => ''),
 );
-$drop = vault_warp_retention_plan($backups, array('mode' => 'count', 'count' => 2, 'daily_days' => 7, 'weekly_weeks' => 4), $now, array());
-vault_warp_test('count keeps parent of incremental', !in_array('old', $drop, true) && in_array('mid', $drop, true));
+$rules = array('daily' => 7, 'weekly' => 4, 'monthly' => 3, 'yearly' => 2, 'timezone' => 'UTC');
+$drop = vault_warp_retention_plan($backups, $rules, $now, array());
+vault_warp_test('gfs keeps both backups from today', !in_array('today-late', $drop, true) && !in_array('today-early', $drop, true));
+vault_warp_test('gfs keeps the newest of the week', !in_array('week-new', $drop, true) && in_array('week-old', $drop, true));
+vault_warp_test('gfs keeps the newest of the month', !in_array('month-new', $drop, true) && in_array('month-old', $drop, true));
+vault_warp_test('gfs keeps the newest of the year', !in_array('year-new', $drop, true) && in_array('year-old', $drop, true));
+vault_warp_test('gfs keeps parent of incremental', !in_array('ancient', $drop, true));
 
 $signed = vault_warp_s3_sign(
     'GET',
@@ -167,7 +181,7 @@ $imported = Vault_Warp_Migrate::map(array(
     'updraft_include_plugins' => '0',
 ));
 vault_warp_test('updraft schedule monthly', $imported['settings']['schedule'] === 'monthly');
-vault_warp_test('updraft keeps two copies', $imported['settings']['retention_count'] === 2 && $imported['settings']['remote_retention_count'] === 2);
+vault_warp_test('updraft keeps two copies', $imported['settings']['retention_daily'] === 2 && $imported['settings']['remote_retention_daily'] === 2);
 vault_warp_test('updraft ftp folder', $imported['settings']['ftp_host'] === '10.250.0.14' && $imported['settings']['ftp_path'] === '/WPBACKUPS/yesitsmedoug.com/');
 vault_warp_test('updraft drops local copy', $imported['settings']['keep_local'] === 0 && $imported['settings']['destinations'] === array('ftp'));
 $shorter = Vault_Warp_Migrate::map(array(

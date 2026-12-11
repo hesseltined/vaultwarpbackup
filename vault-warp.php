@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vault Warp Backup
  * Description: Back up this WordPress site, restore it, and move it to another install.
- * Version: 1.4.6
+ * Version: 1.4.9
  * Author: Doug Hesseltine
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -13,15 +13,15 @@
  * Purpose: Scheduled backups, restore, and migration for one WordPress site.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.6
+ * Modified: 2026-12-10
+ * Version: 1.4.9
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VAULT_WARP_VERSION', '1.4.6');
+define('VAULT_WARP_VERSION', '1.4.9');
 define('VAULT_WARP_FILE', __FILE__);
 define('VAULT_WARP_DIR', plugin_dir_path(__FILE__));
 

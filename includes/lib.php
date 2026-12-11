@@ -3,8 +3,8 @@
  * Purpose: Pure helpers for URL replace, archive encryption, retention, SQL splitting, and S3 signing.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.5
+ * Modified: 2026-12-10
+ * Version: 1.4.8
  */
 
 if (!defined('ABSPATH')) {
@@ -500,37 +500,7 @@ function vault_warp_retention_plan($backups, $rules, $now, $protected_ids) {
     }
     $ordered = array_values($by_id);
     usort($ordered, 'vault_warp_retention_sort');
-    $keep = array();
-    $mode = isset($rules['mode']) ? $rules['mode'] : 'count';
-    if ($mode === 'age') {
-        $daily = max(1, (int) $rules['daily_days']) * 86400;
-        $weekly_span = max(0, (int) $rules['weekly_weeks']) * 7 * 86400;
-        $week_kept = array();
-        foreach ($ordered as $row) {
-            $age = $now - (int) $row['time'];
-            if ($age <= $daily) {
-                $keep[$row['id']] = true;
-                continue;
-            }
-            if ($age <= $daily + $weekly_span) {
-                $week = gmdate('o-W', (int) $row['time']);
-                if (!isset($week_kept[$week])) {
-                    $week_kept[$week] = true;
-                    $keep[$row['id']] = true;
-                }
-            }
-        }
-    } else {
-        $count = max(1, (int) $rules['count']);
-        $n = 0;
-        foreach ($ordered as $row) {
-            if ($n >= $count) {
-                break;
-            }
-            $keep[$row['id']] = true;
-            $n++;
-        }
-    }
+    $keep = vault_warp_retention_gfs($ordered, $rules, (int) $now);
     foreach (array_keys($keep) as $id) {
         $guard = 0;
         $cursor = $id;
@@ -556,6 +526,109 @@ function vault_warp_retention_plan($backups, $rules, $now, $protected_ids) {
         }
     }
     return $drop;
+}
+
+/**
+ * Grandfather-father-son keep set. Daily keeps every backup in the window.
+ * Weekly, monthly, and yearly each keep the newest backup of that period.
+ * A backup stays when any tier still wants it. The newest backup stays if every tier is 0.
+ *
+ * @param array<int, array<string, mixed>> $ordered Newest first.
+ * @param array<string, mixed> $rules
+ * @param int $now
+ * @return array<string, bool>
+ */
+function vault_warp_retention_gfs($ordered, $rules, $now) {
+    $daily = max(0, (int) (isset($rules['daily']) ? $rules['daily'] : 0));
+    $weekly = max(0, (int) (isset($rules['weekly']) ? $rules['weekly'] : 0));
+    $monthly = max(0, (int) (isset($rules['monthly']) ? $rules['monthly'] : 0));
+    $yearly = max(0, (int) (isset($rules['yearly']) ? $rules['yearly'] : 0));
+    $zone_name = isset($rules['timezone']) ? (string) $rules['timezone'] : 'UTC';
+    try {
+        $zone = new DateTimeZone($zone_name !== '' ? $zone_name : 'UTC');
+    } catch (Exception $e) {
+        $zone = new DateTimeZone('UTC');
+    }
+    $keep = array();
+    $newest = '';
+    $groups = array(
+        'week' => array(),
+        'month' => array(),
+        'year' => array(),
+    );
+    $formats = array(
+        'week' => 'o-W',
+        'month' => 'Y-m',
+        'year' => 'Y',
+    );
+    foreach ($ordered as $row) {
+        $time = isset($row['time']) ? (int) $row['time'] : 0;
+        if ($time > $now || empty($row['id'])) {
+            continue;
+        }
+        if ($newest === '') {
+            $newest = (string) $row['id'];
+        }
+        $stamp = (new DateTimeImmutable('@' . $time))->setTimezone($zone);
+        foreach ($formats as $tier => $format) {
+            $key = $stamp->format($format);
+            if (!isset($groups[$tier][$key]) || $time > (int) $groups[$tier][$key]['time']) {
+                $groups[$tier][$key] = $row;
+            }
+        }
+    }
+    $daily_cutoff = vault_warp_retention_cutoff($now, $zone, $daily, 'days');
+    if ($daily_cutoff !== null) {
+        foreach ($ordered as $row) {
+            $time = isset($row['time']) ? (int) $row['time'] : 0;
+            if ($time <= $now && $time >= $daily_cutoff && !empty($row['id'])) {
+                $keep[(string) $row['id']] = true;
+            }
+        }
+    }
+    vault_warp_retention_keep_period($keep, $groups['week'], $now, $zone, $weekly, 'weeks');
+    vault_warp_retention_keep_period($keep, $groups['month'], $now, $zone, $monthly, 'months');
+    vault_warp_retention_keep_period($keep, $groups['year'], $now, $zone, $yearly, 'years');
+    if (!$keep && $newest !== '') {
+        $keep[$newest] = true;
+    }
+    return $keep;
+}
+
+/**
+ * @param int $now
+ * @param DateTimeZone $zone
+ * @param int $amount
+ * @param string $unit
+ * @return int|null
+ */
+function vault_warp_retention_cutoff($now, $zone, $amount, $unit) {
+    if ($amount < 1) {
+        return null;
+    }
+    $when = (new DateTimeImmutable('@' . $now))->setTimezone($zone)->modify('-' . $amount . ' ' . $unit);
+    return $when->getTimestamp();
+}
+
+/**
+ * @param array<string, bool> $keep
+ * @param array<string, array<string, mixed>> $groups
+ * @param int $now
+ * @param DateTimeZone $zone
+ * @param int $amount
+ * @param string $unit
+ */
+function vault_warp_retention_keep_period(&$keep, $groups, $now, $zone, $amount, $unit) {
+    $cutoff = vault_warp_retention_cutoff($now, $zone, $amount, $unit);
+    if ($cutoff === null) {
+        return;
+    }
+    foreach ($groups as $row) {
+        $time = isset($row['time']) ? (int) $row['time'] : 0;
+        if ($time >= $cutoff && !empty($row['id'])) {
+            $keep[(string) $row['id']] = true;
+        }
+    }
 }
 
 /**

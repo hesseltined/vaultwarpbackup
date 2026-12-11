@@ -2,8 +2,8 @@
  * Purpose: Tabs, remote-storage panels, connection tests, and job polling.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.6
+ * Modified: 2026-12-10
+ * Version: 1.4.9
  */
 (function () {
     var tabs = document.querySelectorAll('.vault-warp-tab');
@@ -117,6 +117,70 @@
     if (schedule) {
         schedule.addEventListener('change', explainSchedule);
         explainSchedule();
+    }
+
+    var retentionPreset = document.getElementById('vault-warp-retention-preset');
+    var retentionTiers = ['daily', 'weekly', 'monthly', 'yearly'];
+
+    function retentionInputs(prefix) {
+        return retentionTiers.map(function (tier) {
+            return document.querySelector('input[name="' + prefix + '_' + tier + '"]');
+        });
+    }
+
+    function retentionSignature(prefix) {
+        return retentionInputs(prefix).map(function (input) {
+            return input ? String(parseInt(input.value, 10) || 0) : '';
+        }).join(',');
+    }
+
+    function matchRetentionPreset() {
+        if (!retentionPreset) {
+            return;
+        }
+        var local = retentionSignature('retention');
+        var remote = retentionSignature('remote_retention');
+        var matched = '';
+        Array.prototype.forEach.call(retentionPreset.options, function (option) {
+            if (option.getAttribute('data-local') === local && option.getAttribute('data-remote') === remote) {
+                matched = option.value;
+            }
+        });
+        retentionPreset.value = matched;
+    }
+
+    function applyRetentionPreset() {
+        if (!retentionPreset) {
+            return;
+        }
+        var option = retentionPreset.options[retentionPreset.selectedIndex];
+        if (!option || !option.getAttribute('data-local')) {
+            return;
+        }
+        var local = option.getAttribute('data-local').split(',');
+        var remote = option.getAttribute('data-remote').split(',');
+        retentionInputs('retention').forEach(function (input, index) {
+            if (input) {
+                input.value = local[index];
+            }
+        });
+        retentionInputs('remote_retention').forEach(function (input, index) {
+            if (input) {
+                input.value = remote[index];
+            }
+        });
+    }
+
+    if (retentionPreset) {
+        retentionPreset.addEventListener('change', applyRetentionPreset);
+        ['retention', 'remote_retention'].forEach(function (prefix) {
+            retentionInputs(prefix).forEach(function (input) {
+                if (input) {
+                    input.addEventListener('input', matchRetentionPreset);
+                }
+            });
+        });
+        matchRetentionPreset();
     }
 
     function syncRemote() {

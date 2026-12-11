@@ -3,8 +3,8 @@
  * Purpose: Load, save, and validate Vault Warp settings and the backup catalog.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-11-30
- * Version: 1.4.0
+ * Modified: 2026-12-10
+ * Version: 1.4.9
  */
 
 if (!defined('ABSPATH')) {
@@ -29,23 +29,53 @@ class Vault_Warp_Options {
     }
 
     /**
-     * @return array<string, mixed>
+     * Ready-made daily, weekly, monthly, and yearly counts.
+     * Each side is daily, weekly, monthly, yearly.
+     *
+     * @return array<string, array{label:string,local:array<int,int>,remote:array<int,int>}>
      */
+    public static function retention_presets() {
+        return array(
+            'standard' => array(
+                'label' => 'Standard — 5 days, 4 weeks, 12 months, 1 year here, 2 years on the remote',
+                'local' => array(5, 4, 12, 1),
+                'remote' => array(5, 4, 12, 2),
+            ),
+            'short' => array(
+                'label' => 'Short — 7 days, 4 weeks, 3 months',
+                'local' => array(7, 4, 3, 0),
+                'remote' => array(7, 4, 3, 0),
+            ),
+            'year' => array(
+                'label' => 'Full year — 30 days, 12 weeks, 12 months, 1 year',
+                'local' => array(30, 12, 12, 1),
+                'remote' => array(30, 12, 12, 1),
+            ),
+            'archive' => array(
+                'label' => 'Long archive — 14 days, 8 weeks, 24 months, 5 years',
+                'local' => array(14, 8, 24, 5),
+                'remote' => array(14, 8, 24, 5),
+            ),
+        );
+    }
+
     public static function defaults() {
+        $standard = self::retention_presets();
+        $standard = $standard['standard'];
         return array(
             'schedule' => 'off',
             'time_zone' => 'local',
             'time_clock' => '24',
             'schedule_hour' => 3,
             'schedule_minute' => 0,
-            'retention_mode' => 'count',
-            'retention_count' => 5,
-            'retention_daily_days' => 7,
-            'retention_weekly_weeks' => 4,
-            'remote_retention_mode' => 'count',
-            'remote_retention_count' => 5,
-            'remote_retention_daily_days' => 7,
-            'remote_retention_weekly_weeks' => 4,
+            'retention_daily' => $standard['local'][0],
+            'retention_weekly' => $standard['local'][1],
+            'retention_monthly' => $standard['local'][2],
+            'retention_yearly' => $standard['local'][3],
+            'remote_retention_daily' => $standard['remote'][0],
+            'remote_retention_weekly' => $standard['remote'][1],
+            'remote_retention_monthly' => $standard['remote'][2],
+            'remote_retention_yearly' => $standard['remote'][3],
             'remote_can_delete' => '',
             'remote_test_path' => '',
             'email' => '',
@@ -129,12 +159,8 @@ class Vault_Warp_Options {
             self::update($saved);
         }
         $settings = array_merge(self::defaults(), $saved);
-        if (!array_key_exists('remote_retention_mode', $saved)) {
-            $settings['remote_retention_mode'] = $settings['retention_mode'];
-            $settings['remote_retention_count'] = $settings['retention_count'];
-            $settings['remote_retention_daily_days'] = $settings['retention_daily_days'];
-            $settings['remote_retention_weekly_weeks'] = $settings['retention_weekly_weeks'];
-        }
+        $settings = self::retention_saved($settings, $saved, '');
+        $settings = self::retention_saved($settings, $saved, 'remote_');
         if (!array_key_exists('remote', $saved)) {
             $remote = 'none';
             $destinations = isset($settings['destinations']) && is_array($settings['destinations']) ? $settings['destinations'] : array();
@@ -285,6 +311,67 @@ class Vault_Warp_Options {
      * @param array<string, mixed> $current
      * @return array<string, mixed>|WP_Error
      */
+    /**
+     * Old keep-newest and days-then-weeks settings become daily and weekly counts.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $saved
+     * @param string $prefix
+     * @return array<string, mixed>
+     */
+    private static function retention_saved($settings, $saved, $prefix) {
+        if (array_key_exists($prefix . 'retention_daily', $saved)) {
+            return $settings;
+        }
+        $legacy = array_key_exists($prefix . 'retention_mode', $saved)
+            || array_key_exists($prefix . 'retention_count', $saved)
+            || array_key_exists($prefix . 'retention_daily_days', $saved);
+        if (!$legacy) {
+            if ($prefix === 'remote_') {
+                foreach (array('daily', 'weekly', 'monthly', 'yearly') as $tier) {
+                    $settings['remote_retention_' . $tier] = $settings['retention_' . $tier];
+                }
+            }
+            return $settings;
+        }
+        $mode = isset($saved[$prefix . 'retention_mode']) ? (string) $saved[$prefix . 'retention_mode'] : 'count';
+        if ($mode === 'age') {
+            $settings[$prefix . 'retention_daily'] = max(0, (int) (isset($saved[$prefix . 'retention_daily_days']) ? $saved[$prefix . 'retention_daily_days'] : 7));
+            $settings[$prefix . 'retention_weekly'] = max(0, (int) (isset($saved[$prefix . 'retention_weekly_weeks']) ? $saved[$prefix . 'retention_weekly_weeks'] : 0));
+            $settings[$prefix . 'retention_monthly'] = 0;
+            $settings[$prefix . 'retention_yearly'] = 0;
+            return $settings;
+        }
+        $count = isset($saved[$prefix . 'retention_count']) ? (int) $saved[$prefix . 'retention_count'] : 5;
+        $settings[$prefix . 'retention_daily'] = max(1, $count);
+        $settings[$prefix . 'retention_weekly'] = 0;
+        $settings[$prefix . 'retention_monthly'] = 0;
+        $settings[$prefix . 'retention_yearly'] = 0;
+        return $settings;
+    }
+
+    /**
+     * @param array<string, mixed> $post
+     * @param array<string, mixed> $settings
+     * @param string $prefix
+     * @return array<string, mixed>
+     */
+    private static function retention_from_post($post, $settings, $prefix) {
+        $caps = array(
+            'daily' => 3650,
+            'weekly' => 520,
+            'monthly' => 240,
+            'yearly' => 50,
+        );
+        $fallback = self::defaults();
+        foreach ($caps as $tier => $cap) {
+            $key = $prefix . 'retention_' . $tier;
+            $raw = isset($post[$key]) ? $post[$key] : $fallback[$key];
+            $settings[$key] = min($cap, max(0, (int) $raw));
+        }
+        return $settings;
+    }
+
     public static function from_post($post, $current) {
         $settings = $current;
         $schedule = isset($post['schedule']) ? sanitize_text_field($post['schedule']) : 'off';
@@ -298,18 +385,8 @@ class Vault_Warp_Options {
         }
         $settings['schedule_hour'] = min(23, max(0, (int) (isset($post['schedule_hour']) ? $post['schedule_hour'] : 3)));
         $settings['schedule_minute'] = min(59, max(0, (int) (isset($post['schedule_minute']) ? $post['schedule_minute'] : 0)));
-        $mode = isset($post['retention_mode']) ? sanitize_text_field($post['retention_mode']) : 'count';
-        $settings['retention_mode'] = $mode === 'age' ? 'age' : 'count';
-        $settings['retention_count'] = min(100, max(1, (int) (isset($post['retention_count']) ? $post['retention_count'] : 5)));
-        $settings['retention_daily_days'] = min(365, max(1, (int) (isset($post['retention_daily_days']) ? $post['retention_daily_days'] : 7)));
-        $settings['retention_weekly_weeks'] = min(104, max(0, (int) (isset($post['retention_weekly_weeks']) ? $post['retention_weekly_weeks'] : 4)));
-        if (isset($post['remote_retention_mode'])) {
-            $remote_mode = sanitize_text_field($post['remote_retention_mode']);
-            $settings['remote_retention_mode'] = $remote_mode === 'age' ? 'age' : 'count';
-            $settings['remote_retention_count'] = min(100, max(1, (int) (isset($post['remote_retention_count']) ? $post['remote_retention_count'] : 5)));
-            $settings['remote_retention_daily_days'] = min(365, max(1, (int) (isset($post['remote_retention_daily_days']) ? $post['remote_retention_daily_days'] : 7)));
-            $settings['remote_retention_weekly_weeks'] = min(104, max(0, (int) (isset($post['remote_retention_weekly_weeks']) ? $post['remote_retention_weekly_weeks'] : 4)));
-        }
+        $settings = self::retention_from_post($post, $settings, '');
+        $settings = self::retention_from_post($post, $settings, 'remote_');
         $settings['email'] = isset($post['email']) ? sanitize_email($post['email']) : '';
         $settings['email_success'] = empty($post['email_success']) ? 0 : 1;
         $settings['exclude'] = isset($post['exclude']) ? sanitize_textarea_field($post['exclude']) : '';

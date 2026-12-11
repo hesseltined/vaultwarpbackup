@@ -3,8 +3,8 @@
  * Purpose: Run resumable backup, restore, and site-to-site copy jobs.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.5
+ * Modified: 2026-12-10
+ * Version: 1.4.8
  */
 
 if (!defined('ABSPATH')) {
@@ -965,17 +965,20 @@ class Vault_Warp_Job {
     private static function retain($job) {
         self::record_catalog($job, self::job_destinations($job));
         $settings = Vault_Warp_Options::get();
+        $zone = function_exists('wp_timezone_string') ? wp_timezone_string() : 'UTC';
         $local_rules = array(
-            'mode' => $settings['retention_mode'],
-            'count' => $settings['retention_count'],
-            'daily_days' => $settings['retention_daily_days'],
-            'weekly_weeks' => $settings['retention_weekly_weeks'],
+            'daily' => $settings['retention_daily'],
+            'weekly' => $settings['retention_weekly'],
+            'monthly' => $settings['retention_monthly'],
+            'yearly' => $settings['retention_yearly'],
+            'timezone' => $zone,
         );
         $remote_rules = array(
-            'mode' => $settings['remote_retention_mode'],
-            'count' => $settings['remote_retention_count'],
-            'daily_days' => $settings['remote_retention_daily_days'],
-            'weekly_weeks' => $settings['remote_retention_weekly_weeks'],
+            'daily' => $settings['remote_retention_daily'],
+            'weekly' => $settings['remote_retention_weekly'],
+            'monthly' => $settings['remote_retention_monthly'],
+            'yearly' => $settings['remote_retention_yearly'],
+            'timezone' => $zone,
         );
         $protected = array($job['id'], (string) $settings['pull_backup']);
         foreach (Vault_Warp_Options::catalog() as $row) {

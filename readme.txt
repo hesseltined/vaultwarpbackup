@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.6
+Stable tag: 1.4.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,11 +52,26 @@ nginx ignores those files. Vault Warp checks the folder twice a day and shows a 
 
 The database is copied in full every time. After the first backup, later runs pack only the files that changed, and they record deletions. Keep the earlier full backup. Restore needs that chain.
 
+= What data does Vault Warp store? =
+
+Backups of this site’s files and database, the settings you save, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.
+
+A backup contains whatever the site stores, including personal data. The site owner decides why those copies exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.
+
 = Can I decrypt a database archive if I lose the passphrase? =
 
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.9 =
+* The retention default is 5 days, 4 weeks, 12 months, and 1 year on this server, with 2 years on the remote. A retention rule list fills both sides.
+
+= 1.4.8 =
+* Retention is daily, weekly, monthly, and yearly counts. A backup stays while any of those counts still includes it.
+
+= 1.4.7 =
+* Advanced explains the GPL license, what Vault Warp stores, and how to delete it.
 
 = 1.4.6 =
 * Saving a new encryption passphrase offers a one-time download of that passphrase. Restore and site copy wait until PROCEED is typed.
