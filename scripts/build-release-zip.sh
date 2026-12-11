@@ -2,8 +2,8 @@
 # Purpose: Build dist/vault-warp.zip so WordPress unpacks it into wp-content/plugins/vault-warp.
 # Author: Doug Hesseltine
 # Created: 2026-12-01
-# Modified: 2026-12-01
-# Version: 1.0.0
+# Modified: 2026-12-10
+# Version: 1.0.1
 #
 # The GitHub source archive uses the repository folder name. WordPress will
 # not treat that as an update for this plugin. Attach this zip to the release.
@@ -22,6 +22,7 @@ rsync -a \
     --exclude 'docs/' \
     --exclude 'scripts/' \
     --exclude 'dist/' \
+    --exclude 'extras/' \
     --exclude '.DS_Store' \
     --exclude 'assets/generated logo for the backup tool.png' \
     "${ROOT}/" "${STAGE}/vault-warp/"

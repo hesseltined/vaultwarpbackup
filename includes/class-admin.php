@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-10
- * Version: 1.4.10
+ * Version: 1.4.11
  */
 
 if (!defined('ABSPATH')) {
@@ -2185,28 +2185,17 @@ class Vault_Warp_Admin {
         echo '<div class="vault-warp-card"><h2>Install count</h2>';
         echo '<div class="vault-warp-count-row">';
         echo Vault_Warp_Count::mark();
-        echo '<div><p>Recommended. This counts installs that update. It stays off until you turn it on. When an update finishes, Vault Warp sends the version that was running, the version that was installed, and the time. It does not send this site’s address, the server address, or anything that identifies this server.</p>';
+        echo '<div><p>Recommended. This counts installs that update. It stays off until you turn it on. When an update finishes, Vault Warp sends its name, the version that was running, the version that was installed, and the time. It does not send this site’s address, the server address, or anything that identifies this server. The totals are on <a href="https://www.technologist.services/index.php/plugin-counts/">Plugin counts</a>.</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
         wp_nonce_field('vault_warp_action');
         echo '<input type="hidden" name="action" value="vault_warp_count" />';
         echo '<input type="hidden" name="count_form" value="1" />';
         echo '<p class="vault-warp-count-choice"><label><input type="checkbox" name="count_allow" value="1"' . checked(Vault_Warp_Count::allowed(), true, false) . ' /> Allow install to be counted but not tracked</label></p>';
         echo '<p><button type="submit" class="button button-primary">Save counting</button></p></form></div></div>';
-        if (Vault_Warp_Count::is_home()) {
-            $totals = Vault_Warp_Count::totals();
-            echo '<p>Reports received: ' . (int) $totals['total'] . '.</p>';
-            if ($totals['pairs']) {
-                echo '<ul>';
-                foreach ($totals['pairs'] as $pair => $count) {
-                    echo '<li>' . esc_html($pair) . ': ' . (int) $count . '</li>';
-                }
-                echo '</ul>';
-            }
-        }
         echo '</div>';
         echo '<div class="vault-warp-card"><h2>License and data</h2>';
         echo '<p>Vault Warp is free software under the <a href="https://www.gnu.org/licenses/gpl-2.0.html">GNU General Public License, version 2 or later</a>.</p>';
-        echo '<p>It stores backups of this site’s files and database, the settings you save here, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site. If you allow install counting, an update also sends the version that was running, the version that was installed, and the time. That report does not include this site’s address, the server address, or anything that identifies this server. Counting stays off until you turn it on.</p>';
+        echo '<p>It stores backups of this site’s files and database, the settings you save here, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site. If you allow install counting, an update also sends the plugin name, the version that was running, the version that was installed, and the time. That report does not include this site’s address, the server address, or anything that identifies this server. Counting stays off until you turn it on. The totals are published at https://www.technologist.services/index.php/plugin-counts/ .</p>';
         echo '<p>A backup contains whatever this site stores, including personal data. If people in the EU or California use this site, you decide why those backups exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.</p>';
         echo '<p>Encrypt the database archive on the Files tab if that copy should not be readable. There is no way to restore that archive without the passphrase.</p>';
         echo '</div>';

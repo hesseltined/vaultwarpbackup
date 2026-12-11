@@ -4,11 +4,11 @@
  * Author: Doug Hesseltine
  * Created: 2026-12-10
  * Modified: 2026-12-10
- * Version: 1.0.0
+ * Version: 1.0.1
  *
- * Off until an administrator allows it. A report is the version that was
- * running, the version that was installed, and the time. The receiving site
- * is the one with VAULT_WARP_COUNT_HOME set in wp-config.php.
+ * Off until an administrator allows it. A report is the plugin name, the
+ * version that was running, the version that was installed, and the time.
+ * Reports are stored on technologist.services.
  */
 
 if (!defined('ABSPATH')) {
@@ -17,21 +17,13 @@ if (!defined('ABSPATH')) {
 
 class Vault_Warp_Count {
 
-    const URL = 'https://yesitsmedoug.com/wp-json/vault-warp/v1/count';
-    const TOKEN = 'vwcount1';
+    const URL = 'https://www.technologist.services/wp-json/plugin-tally/v1/count';
+    const TOKEN = 'plugintally1';
     const OK = 'vault_warp_count_ok';
     const ASK = 'vault_warp_count_ask';
 
     public static function hooks() {
         add_action('upgrader_process_complete', array(__CLASS__, 'on_update'), 10, 2);
-        add_action('rest_api_init', array(__CLASS__, 'register'));
-    }
-
-    /**
-     * @return bool
-     */
-    public static function is_home() {
-        return defined('VAULT_WARP_COUNT_HOME') && VAULT_WARP_COUNT_HOME;
     }
 
     /**
@@ -116,18 +108,18 @@ class Vault_Warp_Count {
      * @param string $to
      */
     public static function send($from, $to) {
-        $payload = vault_warp_count_payload($from, $to, gmdate('c'));
+        $payload = vault_warp_count_body('vault-warp', $from, $to, gmdate('c'));
         if ($payload === null) {
             return;
         }
         $response = wp_remote_post(self::URL, array(
             'timeout' => 5,
             'redirection' => 0,
-            'user-agent' => 'VaultWarpCount',
+            'user-agent' => 'PluginTally',
             'headers' => array(
                 'Content-Type' => 'application/json',
-                'User-Agent' => 'VaultWarpCount',
-                'X-Vault-Warp-Count' => self::TOKEN,
+                'User-Agent' => 'PluginTally',
+                'X-Plugin-Tally' => self::TOKEN,
             ),
             'body' => wp_json_encode($payload),
             'cookies' => array(),
@@ -136,120 +128,6 @@ class Vault_Warp_Count {
         if ($code !== 204) {
             Vault_Warp_Log::write('Install count was not recorded.');
         }
-    }
-
-    public static function register() {
-        if (!self::is_home()) {
-            return;
-        }
-        register_rest_route('vault-warp/v1', '/count', array(
-            'methods' => 'POST',
-            'callback' => array(__CLASS__, 'receive'),
-            'permission_callback' => '__return_true',
-        ));
-    }
-
-    /**
-     * Store from, to, and at. Ignore every other part of the request.
-     *
-     * @param WP_REST_Request $request
-     * @return WP_REST_Response
-     */
-    public static function receive($request) {
-        $quiet = new WP_REST_Response(null, 204);
-        if (!self::is_home() || $request->get_header('x-vault-warp-count') !== self::TOKEN) {
-            return $quiet;
-        }
-        $raw = $request->get_body();
-        if (!is_string($raw) || strlen($raw) > 300) {
-            return $quiet;
-        }
-        $data = json_decode($raw, true);
-        if (!is_array($data)) {
-            return $quiet;
-        }
-        $keys = array_keys($data);
-        sort($keys);
-        if ($keys !== array('at', 'from', 'to')) {
-            return $quiet;
-        }
-        $at = is_string($data['at']) ? $data['at'] : '';
-        $when = strtotime($at);
-        if ($when === false || abs(time() - $when) > 2 * DAY_IN_SECONDS) {
-            $at = gmdate('c');
-        }
-        $payload = vault_warp_count_payload($data['from'], $data['to'], $at);
-        if ($payload === null) {
-            return $quiet;
-        }
-        self::append($payload);
-        return $quiet;
-    }
-
-    /**
-     * @return string
-     */
-    public static function file() {
-        return Vault_Warp_Paths::storage_dir() . '/install-count.jsonl';
-    }
-
-    /**
-     * @param array{from:string,to:string,at:string} $payload
-     */
-    private static function append($payload) {
-        $path = self::file();
-        if (is_file($path) && filesize($path) > 1048576) {
-            return;
-        }
-        $line = wp_json_encode($payload) . "\n";
-        $handle = fopen($path, 'ab');
-        if ($handle === false) {
-            return;
-        }
-        if (flock($handle, LOCK_EX)) {
-            fwrite($handle, $line);
-            fflush($handle);
-            flock($handle, LOCK_UN);
-        }
-        fclose($handle);
-        chmod($path, 0600);
-    }
-
-    /**
-     * @return array{total:int,pairs:array<string,int>}
-     */
-    public static function totals() {
-        $out = array('total' => 0, 'pairs' => array());
-        $path = self::file();
-        if (!is_file($path)) {
-            return $out;
-        }
-        $handle = fopen($path, 'rb');
-        if ($handle === false) {
-            return $out;
-        }
-        while (($line = fgets($handle)) !== false) {
-            $row = json_decode($line, true);
-            if (!is_array($row)) {
-                continue;
-            }
-            $payload = vault_warp_count_payload(
-                isset($row['from']) ? $row['from'] : '',
-                isset($row['to']) ? $row['to'] : '',
-                isset($row['at']) ? $row['at'] : ''
-            );
-            if ($payload === null) {
-                continue;
-            }
-            $key = $payload['from'] . ' to ' . $payload['to'];
-            if (!isset($out['pairs'][$key])) {
-                $out['pairs'][$key] = 0;
-            }
-            $out['pairs'][$key]++;
-            $out['total']++;
-        }
-        fclose($handle);
-        return $out;
     }
 
     /**

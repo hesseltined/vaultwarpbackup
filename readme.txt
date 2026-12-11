@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.10
+Stable tag: 1.4.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,7 +56,7 @@ The database is copied in full every time. After the first backup, later runs pa
 
 Backups of this site’s files and database, the settings you save, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.
 
-Install counting is off until an administrator turns it on. It is recommended. After that, an update sends three things to yesitsmedoug.com: the version that was running, the version that was installed, and the time. The report does not include the site address, the server address, or anything that identifies the server. The Vault Warp screen asks about once a month until you allow counting or choose not to be asked again. You can turn it off later on the Advanced tab.
+Install counting is off until an administrator turns it on. It is recommended. After that, an update sends four things to technologist.services: the plugin name, the version that was running, the version that was installed, and the time. The report does not include the site address, the server address, or anything that identifies the server. Totals are on https://www.technologist.services/index.php/plugin-counts/ . The Vault Warp screen asks about once a month until you allow counting or choose not to be asked again. You can turn it off later on the Advanced tab.
 
 A backup contains whatever the site stores, including personal data. The site owner decides why those copies exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.
 
@@ -65,6 +65,9 @@ A backup contains whatever the site stores, including personal data. The site ow
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.11 =
+* Install counts are listed on technologist.services. A report is the plugin name, the two version numbers, and the time.
 
 = 1.4.10 =
 * Optional install counting. Off until an administrator allows it. An update then sends the old version, the new version, and the time, and nothing that identifies the server.

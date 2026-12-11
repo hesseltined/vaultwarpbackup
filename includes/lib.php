@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-10
- * Version: 1.4.10
+ * Version: 1.4.11
  */
 
 if (!defined('ABSPATH')) {
@@ -1297,5 +1297,28 @@ function vault_warp_count_payload($from, $to, $at) {
         'from' => $from,
         'to' => $to,
         'at' => $at,
+    );
+}
+
+/**
+ * Install-count body. The plugin slug names the product, not the site.
+ *
+ * @param mixed $plugin
+ * @param mixed $from
+ * @param mixed $to
+ * @param mixed $at
+ * @return array{plugin:string,from:string,to:string,at:string}|null
+ */
+function vault_warp_count_body($plugin, $from, $to, $at) {
+    $plugin = is_string($plugin) ? $plugin : '';
+    $payload = vault_warp_count_payload($from, $to, $at);
+    if ($payload === null || !preg_match('/^[a-z0-9-]{1,40}$/', $plugin)) {
+        return null;
+    }
+    return array(
+        'plugin' => $plugin,
+        'from' => $payload['from'],
+        'to' => $payload['to'],
+        'at' => $payload['at'],
     );
 }

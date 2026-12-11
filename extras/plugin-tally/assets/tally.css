@@ -1,0 +1,25 @@
+/**
+ * Purpose: Layout for the public plugin count table.
+ * Author: Doug Hesseltine
+ * Created: 2026-12-10
+ * Modified: 2026-12-10
+ * Version: 1.0.0
+ */
+
+.plugin-tally table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+}
+
+.plugin-tally th,
+.plugin-tally td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #d5d5d0;
+    vertical-align: top;
+}
+
+.plugin-tally th {
+    font-weight: 600;
+}
