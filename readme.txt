@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.11
+Stable tag: 1.4.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -65,6 +65,9 @@ A backup contains whatever the site stores, including personal data. The site ow
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.12 =
+* Version step so an opted-in install can report the move from 1.4.11. The report is still the plugin name, the two version numbers, and the time.
 
 = 1.4.11 =
 * Install counts are listed on technologist.services. A report is the plugin name, the two version numbers, and the time.
