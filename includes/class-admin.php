@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-10
- * Version: 1.4.9
+ * Version: 1.4.10
  */
 
 if (!defined('ABSPATH')) {
@@ -29,11 +29,55 @@ class Vault_Warp_Admin {
         add_action('wp_ajax_vault_warp_plugins', array(__CLASS__, 'backup_plugins'));
         add_action('admin_notices', array(__CLASS__, 'two_factor_notice'));
         add_action('admin_notices', array(__CLASS__, 'remnant_notice'));
+        add_action('admin_notices', array(__CLASS__, 'count_notice'));
         add_action('admin_post_vault_warp_dismiss_2fa', array(__CLASS__, 'dismiss_2fa'));
-        $actions = array('save', 'backup', 'restore', 'delete', 'download', 'upload', 'share', 'unshare', 'pull', 'dismiss', 'dismiss_status', 'log', 'audit', 'send', 'note', 'remnant_remove', 'remnant_keep', 'setup', 'migrate_updraft');
+        $actions = array('save', 'backup', 'restore', 'delete', 'download', 'upload', 'share', 'unshare', 'pull', 'dismiss', 'dismiss_status', 'log', 'audit', 'send', 'note', 'remnant_remove', 'remnant_keep', 'setup', 'migrate_updraft', 'count');
         foreach ($actions as $action) {
             add_action('admin_post_vault_warp_' . $action, array(__CLASS__, $action));
         }
+    }
+
+    public static function count_notice() {
+        if (!is_user_logged_in() || !current_user_can('manage_options')) {
+            return;
+        }
+        $page = isset($_GET['page']) ? sanitize_key(wp_unslash($_GET['page'])) : '';
+        if ($page !== 'vault-warp' || !Vault_Warp_Count::prompt_due()) {
+            return;
+        }
+        echo '<div class="notice notice-info vault-warp-count-nag"><div class="vault-warp-count-row">';
+        echo Vault_Warp_Count::mark();
+        echo '<div><p><strong>Recommended.</strong> Count this install when it updates. Vault Warp will send the version that was running, the version that was installed, and the time. It will not send this site’s address, the server address, or anything that identifies this server. The count is how many installs update, not a list of sites.</p>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        wp_nonce_field('vault_warp_action');
+        echo '<input type="hidden" name="action" value="vault_warp_count" />';
+        echo '<p class="vault-warp-count-actions">';
+        echo '<button type="submit" class="button button-primary" name="count_choice" value="on">Allow install to be counted but not tracked</button> ';
+        echo '<button type="submit" class="button" name="count_choice" value="later">Remind me in a month</button> ';
+        echo '<button type="submit" class="button button-link" name="count_choice" value="never">Don’t ask again</button>';
+        echo '</p></form></div></div></div>';
+    }
+
+    public static function count() {
+        self::guard();
+        $choice = isset($_POST['count_choice']) ? sanitize_key(wp_unslash($_POST['count_choice'])) : '';
+        if ($choice === '' && isset($_POST['count_form'])) {
+            $choice = isset($_POST['count_allow']) ? 'on' : 'off';
+        }
+        Vault_Warp_Count::choose($choice);
+        if ($choice === 'on') {
+            self::back('This install will be counted when it updates. The report is the two version numbers and the time.');
+        }
+        if ($choice === 'off') {
+            self::back('This install will not be counted.');
+        }
+        if ($choice === 'later') {
+            self::back('The count prompt will come back in a month.');
+        }
+        if ($choice === 'never') {
+            self::back('The count prompt will not be shown again.');
+        }
+        self::back('');
     }
 
     public static function two_factor_notice() {
@@ -2138,9 +2182,31 @@ class Vault_Warp_Admin {
             echo '<p>UpdraftPlus settings were not found on this site.</p>';
         }
         echo '</div>';
+        echo '<div class="vault-warp-card"><h2>Install count</h2>';
+        echo '<div class="vault-warp-count-row">';
+        echo Vault_Warp_Count::mark();
+        echo '<div><p>Recommended. This counts installs that update. It stays off until you turn it on. When an update finishes, Vault Warp sends the version that was running, the version that was installed, and the time. It does not send this site’s address, the server address, or anything that identifies this server.</p>';
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        wp_nonce_field('vault_warp_action');
+        echo '<input type="hidden" name="action" value="vault_warp_count" />';
+        echo '<input type="hidden" name="count_form" value="1" />';
+        echo '<p class="vault-warp-count-choice"><label><input type="checkbox" name="count_allow" value="1"' . checked(Vault_Warp_Count::allowed(), true, false) . ' /> Allow install to be counted but not tracked</label></p>';
+        echo '<p><button type="submit" class="button button-primary">Save counting</button></p></form></div></div>';
+        if (Vault_Warp_Count::is_home()) {
+            $totals = Vault_Warp_Count::totals();
+            echo '<p>Reports received: ' . (int) $totals['total'] . '.</p>';
+            if ($totals['pairs']) {
+                echo '<ul>';
+                foreach ($totals['pairs'] as $pair => $count) {
+                    echo '<li>' . esc_html($pair) . ': ' . (int) $count . '</li>';
+                }
+                echo '</ul>';
+            }
+        }
+        echo '</div>';
         echo '<div class="vault-warp-card"><h2>License and data</h2>';
         echo '<p>Vault Warp is free software under the <a href="https://www.gnu.org/licenses/gpl-2.0.html">GNU General Public License, version 2 or later</a>.</p>';
-        echo '<p>It stores backups of this site’s files and database, the settings you save here, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.</p>';
+        echo '<p>It stores backups of this site’s files and database, the settings you save here, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site. If you allow install counting, an update also sends the version that was running, the version that was installed, and the time. That report does not include this site’s address, the server address, or anything that identifies this server. Counting stays off until you turn it on.</p>';
         echo '<p>A backup contains whatever this site stores, including personal data. If people in the EU or California use this site, you decide why those backups exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.</p>';
         echo '<p>Encrypt the database archive on the Files tab if that copy should not be readable. There is no way to restore that archive without the passphrase.</p>';
         echo '</div>';

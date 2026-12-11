@@ -2,8 +2,8 @@
  * Purpose: Layout for the Vault Warp tools screen.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.6
+ * Modified: 2026-12-10
+ * Version: 1.4.10
  */
 
 .vault-warp-wrap,
@@ -744,6 +744,33 @@
 
 .vault-warp-close {
     margin-top: 14px;
+}
+
+.vault-warp-count-nag {
+    border-left-color: #003575;
+    padding: 12px 14px;
+}
+
+.vault-warp-count-row {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+}
+
+.vault-warp-count-mark {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.vault-warp-count-choice {
+    margin: 8px 0;
+    padding: 8px 10px;
+    background: #e8f4fc;
+    border-radius: 6px;
+}
+
+.vault-warp-count-actions .button {
+    margin: 0 8px 8px 0;
 }
 
 .vault-warp-modal-panel > .vault-warp-close:first-child {

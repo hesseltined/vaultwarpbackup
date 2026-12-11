@@ -3,8 +3,8 @@
  * Purpose: Remove Vault Warp settings and schedules. Backup files stay on disk.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-01
- * Version: 1.4.3
+ * Modified: 2026-12-10
+ * Version: 1.4.10
  */
 
 if (!defined('WP_UNINSTALL_PLUGIN')) {
@@ -22,6 +22,8 @@ delete_option('vault_warp_migrated');
 delete_option('vault_warp_env_keep');
 delete_option('vault_warp_auto_ready');
 delete_option('vault_warp_update_try');
+delete_option('vault_warp_count_ok');
+delete_option('vault_warp_count_ask');
 delete_site_transient('vault_warp_release');
 delete_transient('vault_warp_pull_once');
 delete_transient('vault_warp_flash');

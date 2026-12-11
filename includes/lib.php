@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-10
- * Version: 1.4.8
+ * Version: 1.4.10
  */
 
 if (!defined('ABSPATH')) {
@@ -1259,4 +1259,43 @@ function vault_warp_read_share_token($token) {
     }
     $pass = (isset($data['p']) && is_string($data['p'])) ? $data['p'] : '';
     return array('url' => $url, 'pass' => $pass);
+}
+
+/**
+ * A version string safe to store in the install count. Anything else is empty.
+ *
+ * @param mixed $version
+ * @return string
+ */
+function vault_warp_count_version($version) {
+    $version = is_string($version) ? $version : '';
+    if (!preg_match('/^\d{1,3}\.\d{1,3}\.\d{1,4}$/', $version)) {
+        return '';
+    }
+    return $version;
+}
+
+/**
+ * The only fields an install count may contain.
+ *
+ * @param mixed $from
+ * @param mixed $to
+ * @param mixed $at UTC time, 2026-12-10T21:00:00+00:00
+ * @return array{from:string,to:string,at:string}|null
+ */
+function vault_warp_count_payload($from, $to, $at) {
+    $from = vault_warp_count_version($from);
+    $to = vault_warp_count_version($to);
+    $at = is_string($at) ? $at : '';
+    if ($from === '' || $to === '' || $from === $to) {
+        return null;
+    }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/', $at)) {
+        return null;
+    }
+    return array(
+        'from' => $from,
+        'to' => $to,
+        'at' => $at,
+    );
 }

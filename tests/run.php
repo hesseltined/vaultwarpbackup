@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-11-26
  * Modified: 2026-12-10
- * Version: 1.4.8
+ * Version: 1.4.10
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -202,6 +202,10 @@ $shorter = Vault_Warp_Migrate::map(array(
 vault_warp_test('updraft shorter schedule', $shorter['settings']['schedule'] === '2h');
 vault_warp_test('updraft s3 bucket and prefix', $shorter['settings']['s3_bucket'] === 'bucket' && $shorter['settings']['s3_prefix'] === 'prefix');
 vault_warp_test('updraft notes skipped service', (bool) preg_match('/backblaze/', implode(' ', $shorter['notes'])));
+$counted = vault_warp_count_payload('1.4.9', '1.4.10', '2026-12-10T21:00:00+00:00');
+vault_warp_test('count payload is three fields', is_array($counted) && array_keys($counted) === array('from', 'to', 'at') && $counted['from'] === '1.4.9' && $counted['to'] === '1.4.10');
+vault_warp_test('count payload rejects a same version', vault_warp_count_payload('1.4.10', '1.4.10', '2026-12-10T21:00:00+00:00') === null);
+vault_warp_test('count payload rejects a site address', vault_warp_count_version('yesitsmedoug.com') === '' && vault_warp_count_payload('1.4.9', 'https://yesitsmedoug.com', '2026-12-10T21:00:00+00:00') === null);
 
 if ($failed > 0) {
     echo "$failed failed\n";
