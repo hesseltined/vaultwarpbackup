@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vault Warp Backup
  * Description: Back up this WordPress site, restore it, and move it to another install.
- * Version: 1.4.12
+ * Version: 1.4.13
  * Author: Doug Hesseltine
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -13,15 +13,15 @@
  * Purpose: Scheduled backups, restore, and migration for one WordPress site.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.12
+ * Modified: 2026-12-11
+ * Version: 1.4.13
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VAULT_WARP_VERSION', '1.4.12');
+define('VAULT_WARP_VERSION', '1.4.13');
 define('VAULT_WARP_FILE', __FILE__);
 define('VAULT_WARP_DIR', plugin_dir_path(__FILE__));
 
@@ -35,6 +35,7 @@ require_once VAULT_WARP_DIR . 'includes/class-rest.php';
 require_once VAULT_WARP_DIR . 'includes/class-admin.php';
 require_once VAULT_WARP_DIR . 'includes/class-update.php';
 require_once VAULT_WARP_DIR . 'includes/class-count.php';
+require_once VAULT_WARP_DIR . 'includes/class-central.php';
 require_once VAULT_WARP_DIR . 'includes/class-migrate.php';
 
 if (defined('WP_CLI') && WP_CLI) {
@@ -99,21 +100,22 @@ function vault_warp_cron() {
     if (is_array($status) && in_array(isset($status['kind']) ? $status['kind'] : '', array('restore', 'pull'), true)) {
         $at = isset($status['at']) ? (int) $status['at'] : 0;
         if ($at > 0 && (time() - $at) < 30 * MINUTE_IN_SECONDS) {
+            Vault_Warp_Central::heartbeat();
             return;
         }
     }
     $settings = Vault_Warp_Options::get();
-    if (!Vault_Warp_Options::due($settings, time())) {
-        return;
+    if (Vault_Warp_Options::due($settings, time())) {
+        $started = Vault_Warp_Job::start(array(
+            'type' => 'backup',
+            'incremental' => !empty($settings['incremental_default']),
+            'reason' => 'schedule',
+        ));
+        if (!is_wp_error($started)) {
+            Vault_Warp_Job::tick();
+        }
     }
-    $started = Vault_Warp_Job::start(array(
-        'type' => 'backup',
-        'incremental' => !empty($settings['incremental_default']),
-        'reason' => 'schedule',
-    ));
-    if (!is_wp_error($started)) {
-        Vault_Warp_Job::tick();
-    }
+    Vault_Warp_Central::heartbeat();
 }
 
 /**

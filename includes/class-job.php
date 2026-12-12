@@ -3,8 +3,8 @@
  * Purpose: Run resumable backup, restore, and site-to-site copy jobs.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.8
+ * Modified: 2026-12-11
+ * Version: 1.4.9
  */
 
 if (!defined('ABSPATH')) {
@@ -2596,6 +2596,9 @@ class Vault_Warp_Job {
      * @param string $message
      */
     private static function send_report($job, $ok, $message) {
+        if (class_exists('Vault_Warp_Central')) {
+            Vault_Warp_Central::after_job($job, $ok);
+        }
         $settings = Vault_Warp_Options::get();
         $email = isset($settings['email']) ? (string) $settings['email'] : '';
         if ($email === '' || !is_email($email)) {

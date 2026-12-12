@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.12
+Stable tag: 1.4.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,6 +56,8 @@ The database is copied in full every time. After the first backup, later runs pa
 
 Backups of this site’s files and database, the settings you save, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.
 
+Central is off until an administrator enrolls the site with a server address and a one-time code. A report then sends the site address, the plugin and WordPress versions, the schedule, and the last backup result. It does not send passwords, the passphrase, or backup files. The server address is the one you enter. It is not limited to one hostname.
+
 Install counting is off until an administrator turns it on. It is recommended. After that, an update sends four things to technologist.services: the plugin name, the version that was running, the version that was installed, and the time. The report does not include the site address, the server address, or anything that identifies the server. Totals are on https://www.technologist.services/index.php/plugin-counts/ . The Vault Warp screen asks about once a month until you allow counting or choose not to be asked again. You can turn it off later on the Advanced tab.
 
 A backup contains whatever the site stores, including personal data. The site owner decides why those copies exist and how long they are kept. Delete a backup from the list when you no longer need it. Removing the plugin deletes its settings and schedule. The backup files stay on disk until you delete them.
@@ -65,6 +67,9 @@ A backup contains whatever the site stores, including personal data. The site ow
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.13 =
+* Optional Central status. Off until you enroll. A report is the site address, versions, schedule, and last backup result.
 
 = 1.4.12 =
 * Version step so an opted-in install can report the move from 1.4.11. The report is still the plugin name, the two version numbers, and the time.

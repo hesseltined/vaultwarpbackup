@@ -1,0 +1,26 @@
+Restore the Vault Warp Central database
+
+The dumps are Postgres custom-format files named vaultwarp-YYYYMMDD-HHMMSS.dump.
+The backup container writes one at 03:15 UTC and deletes files older than 14 days.
+WordPress backup archives are not in this database.
+
+From the central directory on the docker host:
+
+1. Stop the app so it does not write during the restore.
+   docker compose stop app
+
+2. Restore one dump. Replace the file name with the dump you want.
+   docker compose run --rm --no-deps backup \
+     pg_restore -h db -U vaultwarp -d vaultwarp --clean --if-exists \
+     /backups/vaultwarp-YYYYMMDD-HHMMSS.dump
+
+3. Start the app.
+   docker compose start app
+
+A restored database brings accounts and site keys back. The bootstrap password
+is not used again while /data/bootstrap.done exists on the app volume.
+
+If the only administrator password is lost and the database is empty, remove
+the app volume file bootstrap.done and set BOOTSTRAP_EMAIL and
+BOOTSTRAP_PASSWORD again, then start the app. Do not leave the bootstrap
+password in the env file after the account exists.

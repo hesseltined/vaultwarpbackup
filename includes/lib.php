@@ -3,8 +3,8 @@
  * Purpose: Pure helpers for URL replace, archive encryption, retention, SQL splitting, and S3 signing.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.11
+ * Modified: 2026-12-11
+ * Version: 1.4.13
  */
 
 if (!defined('ABSPATH')) {
@@ -1320,5 +1320,115 @@ function vault_warp_count_body($plugin, $from, $to, $at) {
         'from' => $payload['from'],
         'to' => $payload['to'],
         'at' => $payload['at'],
+    );
+}
+
+/**
+ * HTTPS site address for a Central report. An IP address is rejected.
+ *
+ * @param mixed $url
+ * @return string
+ */
+function vault_warp_central_address($url) {
+    $url = is_string($url) ? $url : '';
+    if (strlen($url) < 12 || strlen($url) > 200) {
+        return '';
+    }
+    $parts = parse_url($url);
+    if (!is_array($parts) || empty($parts['scheme']) || strtolower((string) $parts['scheme']) !== 'https' || empty($parts['host'])) {
+        return '';
+    }
+    if (!empty($parts['user']) || !empty($parts['pass']) || isset($parts['query']) || isset($parts['fragment']) || isset($parts['port'])) {
+        return '';
+    }
+    $host = strtolower((string) $parts['host']);
+    if (filter_var($host, FILTER_VALIDATE_IP) || !preg_match('/^[a-z0-9.-]+$/', $host) || strpos($host, '..') !== false) {
+        return '';
+    }
+    $path = isset($parts['path']) ? (string) $parts['path'] : '';
+    if ($path !== '' && !preg_match('#^/[A-Za-z0-9._~/-]*$#', $path)) {
+        return '';
+    }
+    return 'https://' . $host . $path;
+}
+
+/**
+ * The only fields a Central status report may contain.
+ *
+ * @param mixed $fields
+ * @return array<string, mixed>|null
+ */
+function vault_warp_central_report($fields) {
+    if (!is_array($fields)) {
+        return null;
+    }
+    $keys = array_keys($fields);
+    sort($keys);
+    $expect = array('address', 'at', 'backup_at', 'bytes', 'destinations', 'error', 'ok', 'overdue', 'php', 'plugin', 'schedule', 'wordpress');
+    if ($keys !== $expect) {
+        return null;
+    }
+    $address = vault_warp_central_address(isset($fields['address']) ? $fields['address'] : '');
+    $at = isset($fields['at']) && is_string($fields['at']) ? $fields['at'] : '';
+    $backup_at = isset($fields['backup_at']) && is_string($fields['backup_at']) ? $fields['backup_at'] : '';
+    $stamp = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/';
+    if ($address === '' || !preg_match($stamp, $at) || ($backup_at !== '' && !preg_match($stamp, $backup_at))) {
+        return null;
+    }
+    if (!is_bool($fields['ok']) || !is_bool($fields['overdue'])) {
+        return null;
+    }
+    $error = isset($fields['error']) && is_string($fields['error']) ? $fields['error'] : null;
+    if ($fields['ok']) {
+        if ($error !== '' || $backup_at === '') {
+            return null;
+        }
+    } elseif ($error === 'none') {
+        if ($backup_at !== '') {
+            return null;
+        }
+    } elseif ($error !== 'failed' || $backup_at === '') {
+        return null;
+    }
+    $schedules = array('off', '2h', '4h', '8h', '12h', 'daily', 'weekly', 'fortnightly', 'monthly');
+    $schedule = isset($fields['schedule']) ? (string) $fields['schedule'] : '';
+    if (!in_array($schedule, $schedules, true) || ($schedule === 'off' && $fields['overdue'])) {
+        return null;
+    }
+    if (!is_int($fields['bytes']) || $fields['bytes'] < 0 || $fields['bytes'] > 1099511627776) {
+        return null;
+    }
+    $allowed_dest = array('local', 'ftp', 'sftp', 's3', 'gdrive', 'dropbox');
+    $raw_dest = isset($fields['destinations']) ? $fields['destinations'] : null;
+    if (!is_array($raw_dest) || count($raw_dest) > 6) {
+        return null;
+    }
+    $destinations = array();
+    foreach ($raw_dest as $item) {
+        if (!is_string($item) || !in_array($item, $allowed_dest, true) || in_array($item, $destinations, true)) {
+            return null;
+        }
+        $destinations[] = $item;
+    }
+    $plugin = vault_warp_count_version(isset($fields['plugin']) ? $fields['plugin'] : '');
+    $runtime = '/^\d{1,2}\.\d{1,3}(\.\d{1,4})?$/';
+    $wordpress = isset($fields['wordpress']) && is_string($fields['wordpress']) ? $fields['wordpress'] : '';
+    $php = isset($fields['php']) && is_string($fields['php']) ? $fields['php'] : '';
+    if ($plugin === '' || !preg_match($runtime, $wordpress) || !preg_match($runtime, $php)) {
+        return null;
+    }
+    return array(
+        'address' => $address,
+        'at' => $at,
+        'backup_at' => $backup_at,
+        'bytes' => $fields['bytes'],
+        'destinations' => $destinations,
+        'error' => $error,
+        'ok' => $fields['ok'],
+        'overdue' => $fields['overdue'],
+        'php' => $php,
+        'plugin' => $plugin,
+        'schedule' => $schedule,
+        'wordpress' => $wordpress,
     );
 }

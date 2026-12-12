@@ -3,8 +3,8 @@
  * Purpose: Check URL replace, encryption, retention, and SQL splitting without WordPress.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.11
+ * Modified: 2026-12-11
+ * Version: 1.4.13
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -209,6 +209,32 @@ vault_warp_test('count payload rejects a site address', vault_warp_count_version
 $body = vault_warp_count_body('vault-warp', '1.4.10', '1.4.11', '2026-12-10T21:00:00+00:00');
 vault_warp_test('count body names the plugin', is_array($body) && $body['plugin'] === 'vault-warp' && array_keys($body) === array('plugin', 'from', 'to', 'at'));
 vault_warp_test('count body rejects a site slug', vault_warp_count_body('https://example.com', '1.4.10', '1.4.11', '2026-12-10T21:00:00+00:00') === null);
+$central = array(
+    'address' => 'https://example.com',
+    'at' => '2026-12-11T23:00:00+00:00',
+    'backup_at' => '2026-12-11T22:00:00+00:00',
+    'bytes' => 1200,
+    'destinations' => array('local', 's3'),
+    'error' => '',
+    'ok' => true,
+    'overdue' => false,
+    'php' => '8.2.11',
+    'plugin' => '1.4.13',
+    'schedule' => 'daily',
+    'wordpress' => '6.7.1',
+);
+$central_ok = vault_warp_central_report($central);
+vault_warp_test('central report keeps the fixed fields', is_array($central_ok) && $central_ok['address'] === 'https://example.com' && $central_ok['destinations'] === array('local', 's3'));
+$central_extra = $central;
+$central_extra['passphrase'] = 'secret';
+vault_warp_test('central report rejects an extra field', vault_warp_central_report($central_extra) === null);
+$central_ip = $central;
+$central_ip['address'] = 'https://10.1.1.1';
+vault_warp_test('central report rejects an IP address', vault_warp_central_report($central_ip) === null);
+$central_off = $central;
+$central_off['schedule'] = 'off';
+$central_off['overdue'] = true;
+vault_warp_test('central report rejects overdue when the schedule is off', vault_warp_central_report($central_off) === null);
 
 if ($failed > 0) {
     echo "$failed failed\n";

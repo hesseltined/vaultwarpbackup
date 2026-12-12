@@ -2,8 +2,8 @@
 # Purpose: Copy Vault Warp onto a WordPress site and activate it.
 # Author: Doug Hesseltine
 # Created: 2026-11-30
-# Modified: 2026-12-10
-# Version: 1.4.4
+# Modified: 2026-12-11
+# Version: 1.4.5
 #
 # Until the clone test server is retired, a run with no arguments updates both
 # yesitsmedoug and the clone. Pass all to update every WordPress site.
@@ -28,6 +28,7 @@ deploy_one() {
         --exclude 'scripts/' \
         --exclude 'dist/' \
         --exclude 'extras/' \
+        --exclude 'central/' \
         --exclude '.DS_Store' \
         "${ROOT}/" "${alias}:${wp_path}/wp-content/plugins/vault-warp/"
     ssh "${alias}" "wp --allow-root --path='${wp_path}' plugin deactivate holdfast >/dev/null 2>&1 || true
