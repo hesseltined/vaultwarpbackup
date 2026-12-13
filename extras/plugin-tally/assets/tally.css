@@ -2,9 +2,23 @@
  * Purpose: Layout for the public plugin count table.
  * Author: Doug Hesseltine
  * Created: 2026-12-10
- * Modified: 2026-12-10
- * Version: 1.0.0
+ * Modified: 2026-12-11
+ * Version: 1.0.2
  */
+
+/* This page is not the homepage offer form. Use the full main column. */
+.site-main:has(.plugin-tally) {
+    display: block;
+}
+
+.site-main:has(.plugin-tally) .entry-content {
+    max-width: none;
+}
+
+.plugin-tally p {
+    margin: 0 0 0.75rem;
+    max-width: 40rem;
+}
 
 .plugin-tally table {
     width: 100%;

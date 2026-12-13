@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Plugin Tally
  * Description: Counts update reports from Doug's WordPress plugins.
- * Version: 1.0.0
+ * Version: 1.0.2
  * Author: Doug Hesseltine
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -12,8 +12,8 @@
  * Purpose: Store and show plugin update counts. No site address and no server address.
  * Author: Doug Hesseltine
  * Created: 2026-12-10
- * Modified: 2026-12-10
- * Version: 1.0.0
+ * Modified: 2026-12-11
+ * Version: 1.0.2
  */
 
 if (!defined('ABSPATH')) {
@@ -25,7 +25,7 @@ if (isset($_SERVER['REQUEST_URI']) && strpos((string) $_SERVER['REQUEST_URI'], '
 }
 
 define('PLUGIN_TALLY_FILE', __FILE__);
-define('PLUGIN_TALLY_VERSION', '1.0.0');
+define('PLUGIN_TALLY_VERSION', '1.0.2');
 
 require_once __DIR__ . '/includes/class-tally.php';
 

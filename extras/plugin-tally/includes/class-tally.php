@@ -3,8 +3,8 @@
  * Purpose: Accept plugin update reports and render the public count page.
  * Author: Doug Hesseltine
  * Created: 2026-12-10
- * Modified: 2026-12-10
- * Version: 1.0.0
+ * Modified: 2026-12-11
+ * Version: 1.0.2
  */
 
 if (!defined('ABSPATH')) {
@@ -23,6 +23,7 @@ class Plugin_Tally {
     public static function catalog() {
         return array(
             'vault-warp' => 'Vault Warp Backup',
+            'link-bench' => 'Link Bench',
         );
     }
 
@@ -237,8 +238,7 @@ class Plugin_Tally {
         $totals = self::totals();
         $catalog = self::catalog();
         $html = '<div class="plugin-tally">';
-        $html .= '<p>Doug’s WordPress plugins send an update report here after you allow it on that site. You turn counting on in the plugin. The report stores the plugin name, the version that was running, the version that was installed, and the time.</p>';
-        $html .= '<p>Each row counts those reports. One report is one install that moved from one version to the next.</p>';
+        $html .= '<p>Turn counting on in a plugin. The table lists each plugin and how many installs updated.</p>';
         $html .= '<table><thead><tr><th>Plugin</th><th>Reports</th><th>Versions</th></tr></thead><tbody>';
         foreach ($totals as $slug => $row) {
             $name = isset($catalog[$slug]) ? $catalog[$slug] : $slug;
