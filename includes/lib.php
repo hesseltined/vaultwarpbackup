@@ -3,8 +3,8 @@
  * Purpose: Pure helpers for URL replace, archive encryption, retention, SQL splitting, and S3 signing.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-11
- * Version: 1.4.13
+ * Modified: 2026-12-12
+ * Version: 1.4.19
  */
 
 if (!defined('ABSPATH')) {
@@ -1364,7 +1364,7 @@ function vault_warp_central_report($fields) {
     }
     $keys = array_keys($fields);
     sort($keys);
-    $expect = array('address', 'at', 'backup_at', 'bytes', 'destinations', 'error', 'ok', 'overdue', 'php', 'plugin', 'schedule', 'wordpress');
+    $expect = array('address', 'at', 'backup_at', 'bytes', 'clock', 'destinations', 'error', 'keep', 'ok', 'overdue', 'php', 'plugin', 'poke', 'schedule', 'wake', 'wordpress');
     if ($keys !== $expect) {
         return null;
     }
@@ -1389,6 +1389,16 @@ function vault_warp_central_report($fields) {
         }
     } elseif ($error !== 'failed' || $backup_at === '') {
         return null;
+    }
+    $clock = isset($fields['clock']) ? (string) $fields['clock'] : '';
+    $keep = isset($fields['keep']) ? (string) $fields['keep'] : '';
+    if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $clock) || !preg_match('/^\d{1,4}(,\d{1,4}){7}$/', $keep)) {
+        return null;
+    }
+    foreach (explode(',', $keep) as $part) {
+        if ((int) $part > 3650) {
+            return null;
+        }
     }
     $schedules = array('off', '2h', '4h', '8h', '12h', 'daily', 'weekly', 'fortnightly', 'monthly');
     $schedule = isset($fields['schedule']) ? (string) $fields['schedule'] : '';
@@ -1417,18 +1427,149 @@ function vault_warp_central_report($fields) {
     if ($plugin === '' || !preg_match($runtime, $wordpress) || !preg_match($runtime, $php)) {
         return null;
     }
+    $poke = isset($fields['poke']) ? (string) $fields['poke'] : '';
+    $wake = isset($fields['wake']) ? (string) $fields['wake'] : '';
+    $checked = vault_warp_central_wake($address, $wake);
+    if (!preg_match('/^[a-f0-9]{48}$/', $poke) || $checked === '') {
+        return null;
+    }
     return array(
         'address' => $address,
         'at' => $at,
         'backup_at' => $backup_at,
         'bytes' => $fields['bytes'],
+        'clock' => $clock,
         'destinations' => $destinations,
+        'keep' => $keep,
         'error' => $error,
         'ok' => $fields['ok'],
         'overdue' => $fields['overdue'],
         'php' => $php,
         'plugin' => $plugin,
+        'poke' => $poke,
         'schedule' => $schedule,
+        'wake' => $checked,
         'wordpress' => $wordpress,
+    );
+}
+
+/**
+ * Wake URL for this site only. Pretty, index.php, or the plain REST query.
+ *
+ * @param string $address
+ * @param string $wake
+ * @return string
+ */
+function vault_warp_central_wake($address, $wake) {
+    $site = parse_url($address);
+    $parts = parse_url($wake);
+    if (!is_array($site) || !is_array($parts)) {
+        return '';
+    }
+    $site_host = isset($site['host']) ? strtolower((string) $site['host']) : '';
+    $host = isset($parts['host']) ? strtolower((string) $parts['host']) : '';
+    if ($site_host === '' || $host !== $site_host || (isset($parts['scheme']) ? $parts['scheme'] : '') !== 'https') {
+        return '';
+    }
+    if (!empty($parts['user']) || !empty($parts['pass']) || !empty($parts['port']) || !empty($parts['fragment'])) {
+        return '';
+    }
+    $base = rtrim(isset($site['path']) ? (string) $site['path'] : '', '/');
+    $path = isset($parts['path']) ? (string) $parts['path'] : '';
+    $query = isset($parts['query']) ? (string) $parts['query'] : '';
+    if ($query === '' && ($path === $base . '/wp-json/vault-warp/v1/wake' || $path === $base . '/index.php/wp-json/vault-warp/v1/wake')) {
+        return 'https://' . $host . $path;
+    }
+    $plain = $base === '' ? '/' : $base . '/';
+    if ($query === 'rest_route=/vault-warp/v1/wake' && ($path === $plain || $path === $base . '/index.php')) {
+        return 'https://' . $host . $path . '?' . $query;
+    }
+    return '';
+}
+
+/**
+ * Backup rows a site may send to Central. File names, checksums, and remote paths are dropped.
+ *
+ * @param mixed $rows
+ * @return array<int, array<string, mixed>>
+ */
+function vault_warp_central_catalog($rows) {
+    if (!is_array($rows)) {
+        return array();
+    }
+    $clean = array();
+    foreach ($rows as $row) {
+        $one = vault_warp_central_backup($row);
+        if ($one !== null) {
+            $clean[] = $one;
+        }
+    }
+    usort($clean, function ($left, $right) {
+        return strcmp($right['at'], $left['at']);
+    });
+    return array_slice($clean, 0, 24);
+}
+
+/**
+ * @param mixed $row
+ * @return array<string, mixed>|null
+ */
+function vault_warp_central_backup($row) {
+    if (!is_array($row)) {
+        return null;
+    }
+    $id = isset($row['id']) ? (string) $row['id'] : '';
+    $time = isset($row['time']) ? $row['time'] : 0;
+    if (!vault_warp_safe_id($id) || !is_numeric($time)) {
+        return null;
+    }
+    $time = (int) $time;
+    if ($time < 1 || $time > 4102444800) {
+        return null;
+    }
+    $bytes = isset($row['bytes']) ? $row['bytes'] : 0;
+    if (is_bool($bytes) || !is_numeric($bytes)) {
+        return null;
+    }
+    $bytes = (int) $bytes;
+    if ($bytes < 0 || $bytes > 1099511627776) {
+        return null;
+    }
+    $allowed_dest = array('local', 'ftp', 'sftp', 's3', 'gdrive', 'dropbox');
+    $raw_dest = isset($row['destinations']) && is_array($row['destinations']) ? $row['destinations'] : array();
+    $destinations = array();
+    foreach ($raw_dest as $item) {
+        if (is_string($item) && in_array($item, $allowed_dest, true) && !in_array($item, $destinations, true)) {
+            $destinations[] = $item;
+        }
+    }
+    $local = array_key_exists('local_kept', $row) ? !empty($row['local_kept']) : in_array('local', $destinations, true);
+    $remote = array_key_exists('remote_kept', $row) ? !empty($row['remote_kept']) : count(array_diff($destinations, array('local'))) > 0;
+    if (!$local && !$remote) {
+        return null;
+    }
+    if ($local && $remote) {
+        $where = 'both';
+    } elseif ($local) {
+        $where = 'local';
+    } else {
+        $where = 'remote';
+    }
+    $note = isset($row['note']) ? trim(strip_tags((string) $row['note'])) : '';
+    $note = preg_replace('/\s+/', ' ', (string) $note);
+    $note = preg_replace('/[^\x20-\x7e]/', '', (string) $note);
+    if (strlen($note) > 80) {
+        $note = substr($note, 0, 80);
+    }
+    return array(
+        'at' => gmdate('Y-m-d\TH:i:s\+00:00', $time),
+        'bytes' => $bytes,
+        'destinations' => $destinations,
+        'encrypted' => !empty($row['encrypted']),
+        'id' => $id,
+        'incremental' => !empty($row['incremental']),
+        'note' => $note,
+        'pinned' => !empty($row['pinned']),
+        'where' => $where,
     );
 }

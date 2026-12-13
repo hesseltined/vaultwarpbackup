@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vault Warp Backup
  * Description: Back up this WordPress site, restore it, and move it to another install.
- * Version: 1.4.13
+ * Version: 1.4.25
  * Author: Doug Hesseltine
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -13,15 +13,15 @@
  * Purpose: Scheduled backups, restore, and migration for one WordPress site.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-11
- * Version: 1.4.13
+ * Modified: 2026-12-12
+ * Version: 1.4.25
  */
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
-define('VAULT_WARP_VERSION', '1.4.13');
+define('VAULT_WARP_VERSION', '1.4.25');
 define('VAULT_WARP_FILE', __FILE__);
 define('VAULT_WARP_DIR', plugin_dir_path(__FILE__));
 
@@ -64,6 +64,7 @@ function vault_warp_activate() {
 function vault_warp_deactivate() {
     wp_clear_scheduled_hook('vault_warp_cron');
     wp_clear_scheduled_hook('vault_warp_tick');
+    wp_clear_scheduled_hook('vault_warp_central_pull');
 }
 
 /**
@@ -74,14 +75,44 @@ function vault_warp_boot() {
     Vault_Warp_Job::pin_destination();
     add_action('wp_ajax_vault_warp_chain', array('Vault_Warp_Job', 'chain_request'));
     add_action('wp_ajax_nopriv_vault_warp_chain', array('Vault_Warp_Job', 'chain_request'));
+    add_filter('cron_schedules', 'vault_warp_five_schedule');
     add_action('vault_warp_cron', 'vault_warp_cron');
     add_action('vault_warp_tick', array('Vault_Warp_Job', 'tick'));
+    add_action('vault_warp_central_pull', array('Vault_Warp_Central', 'pull_tick'));
+    add_action('init', 'vault_warp_central_schedule');
     add_action('rest_api_init', array('Vault_Warp_REST', 'register'));
+    add_action('rest_api_init', array('Vault_Warp_Central', 'register_wake'));
     add_action('template_redirect', array('Vault_Warp_Job', 'front_notice'));
     add_filter('upgrader_pre_install', 'vault_warp_before_update', 10, 2);
     Vault_Warp_Admin::hooks();
     Vault_Warp_Update::hooks();
     Vault_Warp_Count::hooks();
+}
+
+/**
+ * Five-minute slot used to pull Central commands.
+ *
+ * @param array<string, array<string, int|string>> $schedules
+ * @return array<string, array<string, int|string>>
+ */
+function vault_warp_five_schedule($schedules) {
+    $schedules['vault_warp_five'] = array(
+        'interval' => 300,
+        'display' => 'Every five minutes',
+    );
+    return $schedules;
+}
+
+/**
+ * Check Central for a command while this site is connected.
+ */
+function vault_warp_central_schedule() {
+    if (!Vault_Warp_Central::connected()) {
+        return;
+    }
+    if (!wp_next_scheduled('vault_warp_central_pull')) {
+        wp_schedule_event(time() + 120, 'vault_warp_five', 'vault_warp_central_pull');
+    }
 }
 
 /**

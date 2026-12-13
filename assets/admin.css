@@ -2,8 +2,8 @@
  * Purpose: Layout for the Vault Warp tools screen.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.10
+ * Modified: 2026-12-12
+ * Version: 1.4.23
  */
 
 .vault-warp-wrap,
@@ -91,6 +91,79 @@
     color: var(--vw-ink);
 }
 
+.vault-warp-tab-central {
+    box-shadow: inset 0 -3px 0 var(--vw-warp);
+}
+
+.vault-warp-tab-central.is-active {
+    box-shadow: none;
+}
+
+.vault-warp-central-hero {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    background: var(--vw-foam);
+    border: 1px solid var(--vw-line);
+    border-top: 4px solid var(--vw-warp);
+    padding: 18px 20px;
+    margin: 16px 0;
+}
+
+.vault-warp-central-logo {
+    width: 140px;
+    height: auto;
+    flex: 0 0 auto;
+    background: #fff;
+    border-radius: 8px;
+}
+
+.vault-warp-central-hero h2 {
+    margin: 0 0 8px;
+    color: var(--vw-vault);
+}
+
+.vault-warp-wrap .vault-warp-key-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.vault-warp-wrap .vault-warp-key-row input {
+    flex: 0 0 auto;
+    width: 36ch;
+    max-width: calc(100% - 52px);
+}
+
+.vault-warp-copy-key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    height: 40px;
+    padding: 0 8px;
+}
+
+.vault-warp-copy-key .dashicons {
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    line-height: 20px;
+}
+
+@media screen and (max-width: 782px) {
+    .vault-warp-central-hero {
+        display: block;
+    }
+
+    .vault-warp-central-logo {
+        width: 96px;
+        margin-bottom: 12px;
+    }
+}
+
 .vault-warp-panel {
     display: none;
 }
@@ -112,6 +185,78 @@
 .vault-warp-card h3 {
     margin-top: 0;
     color: var(--vw-vault);
+}
+
+.vault-warp-lead {
+    margin: 0 0 8px;
+    max-width: 68em;
+}
+
+.vault-warp-keep-rule {
+    margin: 0 0 6px;
+}
+
+.vault-warp-keep-rule select {
+    max-width: 100%;
+    min-width: min(100%, 22em);
+}
+
+.vault-warp-keep {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin: 8px 0 10px;
+}
+
+.vault-warp-keep-side {
+    background: var(--vw-paper);
+    border: 1px solid var(--vw-line);
+    border-radius: 6px;
+    padding: 10px 12px 12px;
+}
+
+.vault-warp-keep-side h4 {
+    margin: 0 0 8px;
+    color: var(--vw-vault);
+    font-size: 13px;
+}
+
+.vault-warp-keep-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.vault-warp-keep-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--vw-ink);
+}
+
+.vault-warp-wrap .vault-warp-keep-grid input[type="number"] {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    margin: 0;
+}
+
+.vault-warp-email-line {
+    margin: 0 0 8px;
+}
+
+.vault-warp-email-line input[type="email"] {
+    width: min(28em, 100%);
+}
+
+@media screen and (max-width: 782px) {
+    .vault-warp-keep,
+    .vault-warp-keep-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 .vault-warp-choices {

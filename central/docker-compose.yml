@@ -1,8 +1,8 @@
-# Purpose: Vault Warp Central. The app and Postgres stay on the docker host LAN.
+# Purpose: Vault Warp Central. The app and Postgres run in the dedicated LXC.
 # Author: Doug Hesseltine
 # Created: 2026-12-11
 # Modified: 2026-12-11
-# Version: 1.0.0
+# Version: 1.0.1
 
 name: vaultwarp-central
 
@@ -32,7 +32,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "10.250.0.226:8791:8080"
+      - "${BIND_ADDR}:8791:8080"
     volumes:
       - data:/data
     read_only: true

@@ -3,8 +3,8 @@
  * Purpose: Settings, backup, restore, and transfer screens for Vault Warp.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-11
- * Version: 1.4.13
+ * Modified: 2026-12-12
+ * Version: 1.4.17
  */
 
 if (!defined('ABSPATH')) {
@@ -82,7 +82,19 @@ class Vault_Warp_Admin {
 
     public static function central() {
         self::guard();
-        self::back(Vault_Warp_Central::save());
+        setcookie('vault_warp_tab', 'central', array(
+            'expires' => time() + 2592000,
+            'path' => (defined('COOKIEPATH') && COOKIEPATH) ? COOKIEPATH : '/',
+            'secure' => is_ssl(),
+            'httponly' => false,
+            'samesite' => 'Lax',
+        ));
+        $result = Vault_Warp_Central::save();
+        if (is_array($result) && !empty($result['redirect'])) {
+            wp_redirect($result['redirect']);
+            exit;
+        }
+        self::back(is_string($result) ? $result : '');
     }
 
     public static function two_factor_notice() {
@@ -661,6 +673,9 @@ class Vault_Warp_Admin {
         echo '<div class="' . esc_attr(self::panel_class('backup')) . '" data-vault-warp-panel="backup">';
         self::backup_forms();
         echo '</div>';
+        echo '<div class="' . esc_attr(self::panel_class('central')) . '" data-vault-warp-panel="central">';
+        Vault_Warp_Central::form();
+        echo '</div>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="vault-warp-settings-form">';
         wp_nonce_field('vault_warp_action');
         echo '<input type="hidden" name="action" value="vault_warp_save" />';
@@ -681,7 +696,7 @@ class Vault_Warp_Admin {
      * @return string
      */
     private static function active_tab() {
-        $allowed = array('backup', 'schedule', 'files', 'storage', 'copy', 'advanced');
+        $allowed = array('backup', 'central', 'schedule', 'files', 'storage', 'copy', 'advanced');
         $tab = isset($_COOKIE['vault_warp_tab']) ? sanitize_key(wp_unslash($_COOKIE['vault_warp_tab'])) : 'backup';
         if ($tab === 'restore') {
             $tab = 'backup';
@@ -700,6 +715,7 @@ class Vault_Warp_Admin {
     private static function tab_nav() {
         $tabs = array(
             'backup' => 'Backup/Restore',
+            'central' => 'Central',
             'schedule' => 'Schedule',
             'files' => 'Files',
             'storage' => 'Remote storage',
@@ -710,7 +726,8 @@ class Vault_Warp_Admin {
         echo '<div class="vault-warp-tabs" role="tablist">';
         foreach ($tabs as $id => $label) {
             $on = $id === $active;
-            echo '<button type="button" class="vault-warp-tab' . ($on ? ' is-active' : '') . '" data-vault-warp-tab="' . esc_attr($id) . '" role="tab" aria-selected="' . ($on ? 'true' : 'false') . '">' . esc_html($label) . '</button>';
+            $feature = $id === 'central' ? ' vault-warp-tab-central' : '';
+            echo '<button type="button" class="vault-warp-tab' . $feature . ($on ? ' is-active' : '') . '" data-vault-warp-tab="' . esc_attr($id) . '" role="tab" aria-selected="' . ($on ? 'true' : 'false') . '">' . esc_html($label) . '</button>';
         }
         echo '</div>';
     }
@@ -1436,25 +1453,27 @@ class Vault_Warp_Admin {
         echo '<p><label><input type="checkbox" name="incremental_default" value="1"' . checked(!empty($settings['incremental_default']), true, false) . ' /> On a scheduled run, copy the whole database and only the files that changed. The first run copies every file.</label></p>';
         echo '<p><label><input type="checkbox" name="preupdate" value="1"' . checked(!empty($settings['preupdate']), true, false) . ' /> Take a full backup before WordPress, a plugin, or a theme updates. The update waits up to 90 seconds. This backup runs when an update starts.</label></p>';
         echo '<h3>How many copies to keep</h3>';
-        echo '<p>After a backup finishes, Vault Warp deletes copies that fall outside these counts. This server and the remote each have their own counts. A backup stays when any count still includes it. The newest backup is always kept.</p>';
-        echo '<p>Daily keeps every backup for that many days, so a run several times a day can still be restored. Weekly, monthly, and yearly each keep the newest backup from that period. Together they cover a recent day, a week, a month, and a year.</p>';
-        echo '<p><label>Retention rule <select id="vault-warp-retention-preset">';
+        echo '<p class="vault-warp-lead">A backup stays while any count still includes it. The newest copy is always kept. Daily keeps every backup from that many days. Weekly, monthly, and yearly each keep the newest backup from that period.</p>';
+        echo '<p class="vault-warp-keep-rule"><label>Rule <select id="vault-warp-retention-preset">';
         echo '<option value="">Custom</option>';
         foreach (Vault_Warp_Options::retention_presets() as $id => $preset) {
             echo '<option value="' . esc_attr($id) . '" data-local="' . esc_attr(implode(',', $preset['local'])) . '" data-remote="' . esc_attr(implode(',', $preset['remote'])) . '">' . esc_html($preset['label']) . '</option>';
         }
         echo '</select></label></p>';
-        echo '<p id="vault-warp-retention-preset-note">Choosing a rule fills the counts on this server and on the remote. Change any number after that and the rule becomes Custom.</p>';
-        echo '<h4>On this server</h4>';
+        echo '<p class="vault-warp-lead" id="vault-warp-retention-preset-note">A rule fills both sides. Change a number and it becomes Custom.</p>';
+        echo '<div class="vault-warp-keep">';
+        echo '<div class="vault-warp-keep-side"><h4>On this server</h4>';
         self::retention_fields('retention', $settings);
-        echo '<h4>On the remote</h4>';
+        echo '</div>';
+        echo '<div class="vault-warp-keep-side"><h4>On the remote</h4>';
         self::retention_fields('remote_retention', $settings);
+        echo '</div></div>';
         $remote_note = self::remote_retention_note($settings);
         echo '<p id="vault-warp-retention-remote-note" class="vault-warp-warn"' . ($remote_note === '' ? ' hidden' : '') . '>' . esc_html($remote_note) . '</p>';
-        echo '<p>An incremental backup also keeps the full backup it was built from, in the place that still has it.</p>';
+        echo '<p class="vault-warp-lead">An incremental backup also keeps the full backup it was built from.</p>';
         echo '<h3>Email</h3>';
-        echo '<p><label>Address <input type="email" name="email" value="' . esc_attr($settings['email']) . '" class="regular-text" /></label></p>';
-        echo '<p><label><input type="checkbox" name="email_success" value="1"' . checked(!empty($settings['email_success']), true, false) . ' /> Mail a report when a backup, restore, site copy, or remote copy finishes. The log file is attached. A failure is mailed whenever this address is filled in.</label></p>';
+        echo '<p class="vault-warp-email-line"><label>Address <input type="email" name="email" value="' . esc_attr($settings['email']) . '" /></label></p>';
+        echo '<p class="vault-warp-email-line"><label><input type="checkbox" name="email_success" value="1"' . checked(!empty($settings['email_success']), true, false) . ' /> Mail when a backup, restore, or copy finishes. The log is attached. A failure is mailed whenever this address is filled in.</label></p>';
         submit_button('Save settings');
         echo '</div></div>';
     }
@@ -1621,16 +1640,18 @@ class Vault_Warp_Admin {
      */
     private static function retention_fields($prefix, $settings) {
         $fields = array(
-            'daily' => array('Daily backups to keep', 3650),
-            'weekly' => array('Weekly backups to keep', 520),
-            'monthly' => array('Monthly backups to keep', 240),
-            'yearly' => array('Yearly backups to keep', 50),
+            'daily' => array('Daily', 'Daily backups to keep', 3650),
+            'weekly' => array('Weekly', 'Weekly backups to keep', 520),
+            'monthly' => array('Monthly', 'Monthly backups to keep', 240),
+            'yearly' => array('Yearly', 'Yearly backups to keep', 50),
         );
+        echo '<div class="vault-warp-keep-grid">';
         foreach ($fields as $tier => $field) {
             $key = $prefix . '_' . $tier;
             $value = isset($settings[$key]) ? (int) $settings[$key] : 0;
-            echo '<p><label>' . esc_html($field[0]) . ' <input type="number" min="0" max="' . (int) $field[1] . '" name="' . esc_attr($key) . '" value="' . esc_attr((string) $value) . '" /></label></p>';
+            echo '<label><span>' . esc_html($field[0]) . '</span><input type="number" min="0" max="' . (int) $field[2] . '" name="' . esc_attr($key) . '" value="' . esc_attr((string) $value) . '" title="' . esc_attr($field[1]) . '" /></label>';
         }
+        echo '</div>';
     }
 
     /**
@@ -2187,7 +2208,6 @@ class Vault_Warp_Admin {
             echo '<p>UpdraftPlus settings were not found on this site.</p>';
         }
         echo '</div>';
-        Vault_Warp_Central::form();
         echo '<div class="vault-warp-card"><h2>Install count</h2>';
         echo '<div class="vault-warp-count-row">';
         echo Vault_Warp_Count::mark();

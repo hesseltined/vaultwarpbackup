@@ -3,8 +3,8 @@
  * Purpose: Install newer Vault Warp releases from GitHub without wordpress.org.
  * Author: Doug Hesseltine
  * Created: 2026-12-01
- * Modified: 2026-12-02
- * Version: 1.1.0
+ * Modified: 2026-12-12
+ * Version: 1.1.1
  */
 
 if (!defined('ABSPATH')) {
@@ -166,9 +166,54 @@ class Vault_Warp_Update {
             return false;
         }
         update_option('vault_warp_update_try', array('version' => $release['version'], 'at' => time()), false);
+        $error = self::run_upgrade($release);
+        if ($error === '') {
+            delete_option('vault_warp_update_try');
+            Vault_Warp_Log::write('Installed Vault Warp ' . $release['version'] . '.');
+        } else {
+            Vault_Warp_Log::write('Vault Warp update did not finish. ' . $error);
+        }
+        return true;
+    }
+
+    /**
+     * Install the newest GitHub release now. Used when Central queues an update.
+     *
+     * @return string Empty on success, busy while a backup is running, or a short error.
+     */
+    public static function install_now() {
+        if (self::disabled()) {
+            return 'Updates are turned off on this site.';
+        }
+        if (Vault_Warp_Job::active()) {
+            return 'busy';
+        }
+        delete_site_transient(self::CACHE);
+        $release = self::release();
+        if ($release['version'] === '' || $release['package'] === '') {
+            return 'No newer release was found.';
+        }
+        if (version_compare($release['version'], VAULT_WARP_VERSION, '<=')) {
+            return 'This site is already on the newest release.';
+        }
+        update_option('vault_warp_update_try', array('version' => $release['version'], 'at' => time()), false);
+        $error = self::run_upgrade($release);
+        if ($error === '') {
+            delete_option('vault_warp_update_try');
+            Vault_Warp_Log::write('Central installed Vault Warp ' . $release['version'] . '.');
+            return '';
+        }
+        Vault_Warp_Log::write('Central update did not finish. ' . $error);
+        return $error;
+    }
+
+    /**
+     * @param array{version:string,package:string,notes:string} $release
+     * @return string
+     */
+    private static function run_upgrade($release) {
         if (!is_writable(dirname(VAULT_WARP_FILE))) {
-            Vault_Warp_Log::write('Vault Warp update did not finish. The plugin folder is not writable.');
-            return true;
+            return 'The plugin folder is not writable.';
         }
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/misc.php';
@@ -183,17 +228,18 @@ class Vault_Warp_Update {
         $result = $upgrader->upgrade(plugin_basename(VAULT_WARP_FILE));
         self::release_maintenance($started);
         if ($result === true) {
-            delete_option('vault_warp_update_try');
-            Vault_Warp_Log::write('Installed Vault Warp ' . $release['version'] . '.');
-            return true;
+            return '';
         }
         $message = is_wp_error($result) ? $result->get_error_message() : '';
         if ($message === '') {
             $notes = $skin->get_upgrade_messages();
             $message = $notes ? (string) end($notes) : 'The updater did not replace the plugin.';
         }
-        Vault_Warp_Log::write('Vault Warp update did not finish. ' . $message);
-        return true;
+        $message = trim(preg_replace('/\s+/', ' ', $message));
+        if (strlen($message) > 80) {
+            $message = substr($message, 0, 77) . '...';
+        }
+        return $message === '' ? 'The updater did not replace the plugin.' : $message;
     }
 
     /**

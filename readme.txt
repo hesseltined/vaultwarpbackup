@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.13
+Stable tag: 1.4.25
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -56,7 +56,7 @@ The database is copied in full every time. After the first backup, later runs pa
 
 Backups of this site’s files and database, the settings you save, and an activity log. Settings can include remote passwords and the encryption passphrase. A backup is sent to a remote only when you choose one. The update check asks GitHub whether a newer release exists. No account is created, no payment is taken, and no cookie is set on the public site.
 
-Central is off until an administrator enrolls the site with a server address and a one-time code. A report then sends the site address, the plugin and WordPress versions, the schedule, and the last backup result. It does not send passwords, the passphrase, or backup files. The server address is the one you enter. It is not limited to one hostname.
+Central is at https://vaultwarp.technologist.services . Create an account there. Central is off until an administrator enrolls the site with a server address and a one-time code. A report then sends the site address, the plugin and WordPress versions, the schedule, and the last backup result. It does not send passwords, the passphrase, or backup files. The server address is the one you enter. It is not limited to one hostname.
 
 Install counting is off until an administrator turns it on. It is recommended. After that, an update sends four things to technologist.services: the plugin name, the version that was running, the version that was installed, and the time. The report does not include the site address, the server address, or anything that identifies the server. Totals are on https://www.technologist.services/index.php/plugin-counts/ . The Vault Warp screen asks about once a month until you allow counting or choose not to be asked again. You can turn it off later on the Advanced tab.
 
@@ -67,6 +67,42 @@ A backup contains whatever the site stores, including personal data. The site ow
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.25 =
+* A signed command from Central can install the newest Vault Warp release from GitHub.
+
+= 1.4.24 =
+* After a command is queued, Central asks the site to pull it. The request carries no command.
+
+= 1.4.23 =
+* The keep counts sit in one row for this server and one row for the remote.
+
+= 1.4.22 =
+* Central emails a report of every linked site, including the schedule, retention, and any site without a current backup. A signed command can start a backup or change the schedule and retention. The site pulls the command.
+
+= 1.4.21 =
+* The connection key and its button sit together instead of across the page.
+
+= 1.4.20 =
+* Central has a key field and Add on the Sites page. The site has a copy button for the key.
+
+= 1.4.19 =
+* A connection key is created on the site and pasted into Central while you are signed in.
+
+= 1.4.18 =
+* Central lists the backup files that are on each linked server.
+
+= 1.4.17 =
+* Central shows the backups each linked site still has.
+
+= 1.4.16 =
+* Connect opens Central and asks you to allow the site. There is no code to find.
+
+= 1.4.15 =
+* Central has its own tab, next to Backup/Restore.
+
+= 1.4.14 =
+* The Advanced tab links to Vault Warp Central.
 
 = 1.4.13 =
 * Optional Central status. Off until you enroll. A report is the site address, versions, schedule, and last backup result.

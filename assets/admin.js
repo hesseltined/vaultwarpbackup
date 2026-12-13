@@ -2,8 +2,8 @@
  * Purpose: Tabs, remote-storage panels, connection tests, and job polling.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-10
- * Version: 1.4.9
+ * Modified: 2026-12-12
+ * Version: 1.4.20
  */
 (function () {
     var tabs = document.querySelectorAll('.vault-warp-tab');
@@ -1447,6 +1447,28 @@
             }
             event.preventDefault();
             offerPassphraseDownload(setupForm, field.value);
+        });
+    }
+    var copyKey = document.getElementById('vault-warp-copy-key');
+    var keyField = document.getElementById('vault-warp-connection-key');
+    if (copyKey && keyField) {
+        copyKey.addEventListener('click', function () {
+            var value = keyField.value;
+            var done = function () {
+                copyKey.setAttribute('aria-label', 'Copied');
+                var icon = copyKey.querySelector('.dashicons');
+                if (icon) {
+                    icon.className = 'dashicons dashicons-yes';
+                }
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(value).then(done);
+                return;
+            }
+            keyField.focus();
+            keyField.select();
+            document.execCommand('copy');
+            done();
         });
     }
     var serverOpen = document.getElementById('vault-warp-server-open');

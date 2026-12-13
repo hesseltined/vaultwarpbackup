@@ -3,8 +3,8 @@
  * Purpose: Check URL replace, encryption, retention, and SQL splitting without WordPress.
  * Author: Doug Hesseltine
  * Created: 2026-11-26
- * Modified: 2026-12-11
- * Version: 1.4.13
+ * Modified: 2026-12-12
+ * Version: 1.4.19
  */
 
 define('ABSPATH', __DIR__ . '/');
@@ -214,17 +214,24 @@ $central = array(
     'at' => '2026-12-11T23:00:00+00:00',
     'backup_at' => '2026-12-11T22:00:00+00:00',
     'bytes' => 1200,
+    'clock' => '03:00',
     'destinations' => array('local', 's3'),
+    'keep' => '5,4,12,1,5,4,12,2',
     'error' => '',
     'ok' => true,
     'overdue' => false,
     'php' => '8.2.11',
     'plugin' => '1.4.13',
+    'poke' => '0123456789abcdef0123456789abcdef0123456789abcdef',
     'schedule' => 'daily',
+    'wake' => 'https://example.com/wp-json/vault-warp/v1/wake',
     'wordpress' => '6.7.1',
 );
 $central_ok = vault_warp_central_report($central);
-vault_warp_test('central report keeps the fixed fields', is_array($central_ok) && $central_ok['address'] === 'https://example.com' && $central_ok['destinations'] === array('local', 's3'));
+vault_warp_test('central report keeps the fixed fields', is_array($central_ok) && $central_ok['address'] === 'https://example.com' && $central_ok['destinations'] === array('local', 's3') && $central_ok['keep'] === '5,4,12,1,5,4,12,2' && $central_ok['clock'] === '03:00' && $central_ok['wake'] === 'https://example.com/wp-json/vault-warp/v1/wake');
+$central_bad_wake = $central;
+$central_bad_wake['wake'] = 'https://evil.example/wp-json/vault-warp/v1/wake';
+vault_warp_test('central report rejects a wake url on another host', vault_warp_central_report($central_bad_wake) === null);
 $central_extra = $central;
 $central_extra['passphrase'] = 'secret';
 vault_warp_test('central report rejects an extra field', vault_warp_central_report($central_extra) === null);
@@ -235,6 +242,33 @@ $central_off = $central;
 $central_off['schedule'] = 'off';
 $central_off['overdue'] = true;
 vault_warp_test('central report rejects overdue when the schedule is off', vault_warp_central_report($central_off) === null);
+$catalog = vault_warp_central_catalog(array(
+    array(
+        'id' => 'hf-20261212-033900-abcd',
+        'time' => 1765510740,
+        'bytes' => 134261741,
+        'destinations' => array('local', 's3'),
+        'encrypted' => 1,
+        'incremental' => 0,
+        'pinned' => 1,
+        'note' => 'Before the move',
+        'files' => array('database.sql', 'manifest.json'),
+        'checksums' => array('database.sql' => 'secret'),
+        'remote' => array('s3' => array('key' => 'sites/private/file')),
+        'local_kept' => 1,
+        'remote_kept' => 1,
+    ),
+    array(
+        'id' => 'hf-20261211-010000-gone',
+        'time' => 1765510000,
+        'bytes' => 10,
+        'destinations' => array('local'),
+        'local_kept' => 0,
+        'remote_kept' => 0,
+    ),
+));
+vault_warp_test('central catalog keeps one available backup', count($catalog) === 1 && $catalog[0]['id'] === 'hf-20261212-033900-abcd' && $catalog[0]['where'] === 'both' && $catalog[0]['encrypted'] === true);
+vault_warp_test('central catalog drops file names and remote paths', !isset($catalog[0]['files']) && !isset($catalog[0]['remote']) && !isset($catalog[0]['checksums']));
 
 if ($failed > 0) {
     echo "$failed failed\n";
