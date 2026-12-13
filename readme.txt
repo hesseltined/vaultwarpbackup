@@ -4,7 +4,7 @@ Tags: backup, restore, migration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.25
+Stable tag: 1.4.26
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,6 +67,9 @@ A backup contains whatever the site stores, including personal data. The site ow
 No. The passphrase is not stored inside the archive.
 
 == Changelog ==
+
+= 1.4.26 =
+* A check-in from Central asks the site to report its status and pull any waiting command.
 
 = 1.4.25 =
 * A signed command from Central can install the newest Vault Warp release from GitHub.

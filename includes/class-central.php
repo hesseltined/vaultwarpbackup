@@ -4,7 +4,7 @@
  * Author: Doug Hesseltine
  * Created: 2026-12-11
  * Modified: 2026-12-12
- * Version: 1.1.2
+ * Version: 1.1.3
  *
  * Off until an administrator connects this site. The private key stays here.
  * A report is the site address, versions, schedule, retention, last backup
@@ -86,6 +86,7 @@ class Vault_Warp_Central {
         if (!self::connected()) {
             return new WP_Error('vault_warp_wake', '', array('status' => 404));
         }
+        self::send(null);
         self::pull_tick();
         return array('ok' => true);
     }

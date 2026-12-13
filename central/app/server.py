@@ -2,7 +2,7 @@
 Author: Doug Hesseltine
 Created: 2026-12-11
 Modified: 2026-12-12
-Version: 1.4.8
+Version: 1.4.10
 
 A site connects from the Vault Warp Central tab. The account holder clicks Allow.
 There is no enrollment code.
@@ -34,7 +34,7 @@ from app.db import connect
 from app.delivery import push_form, push_row, save_push, save_smtp, save_templates, send_test_mail, send_test_push
 from app.delivery import smtp_configured, smtp_form, smtp_row, template_form, template_row
 from app.digest import backup_line, deliver, needs_backup, report_markup, retention_sentences, schedule_sentence, start_mailer
-from app.jobs import finish_command, insert_command, pending_job, poke_later, public_b64
+from app.jobs import finish_command, insert_command, pending_job, poke_later, poke_site, public_b64
 from app.jobs import retention_payload, schedule_payload
 from app.report import address as clean_address
 from app.report import admin_url
@@ -118,9 +118,12 @@ a.admin-inline { font-weight: 700; white-space: nowrap; }
 .site-side a.revoke { display: inline-block; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--vault); font-weight: 700; text-decoration: none; }
 table.summary tr.attn td { background: #fff6ec; }
 table.summary td { white-space: nowrap; }
+body.app table.summary form { background: transparent; border: 0; padding: 0; margin: 0; }
+body.app table.summary button { padding: 6px 10px; }
 table.summary td.keep, table.summary td.when { white-space: normal; }
 @media (max-width: 800px) { .stats { grid-template-columns: 1fr; } }
-body.app form.add-form { width: fit-content; max-width: 100%; }
+body.app form.add-form, body.app form.update-all { width: fit-content; max-width: 100%; }
+body.app form.update-all input.code { width: 16rem; }
 .add-line { display: flex; gap: 8px; align-items: center; }
 body.app .add-line input { flex: 0 0 auto; width: 36ch; max-width: calc(100vw - 160px); }
 body.app .add-line button { width: auto; }
@@ -584,9 +587,10 @@ def build():
             resp = redirect(nxt)
             resp.delete_cookie("vwnext", path="/")
             return resp
-        if request.args.get("site") or request.args.get("page") or request.args.get("note"):
+        note = request.args.get("note", "")
+        if request.args.get("site") or request.args.get("page") or (note and note not in ("checked", "nocheck", "nocontact", "updated", "code", "limited")):
             return redirect("/sites?" + request.query_string.decode())
-        return page("Summary", summary_body(user), nav("Summary"))
+        return page("Summary", summary_body(user, summary_notice() if note else ""), nav("Summary"))
 
     @app.get("/sites")
     def sites_page():
@@ -624,6 +628,49 @@ def build():
     def refresh_code(site_id):
         require_user()
         return redirect("/")
+
+    @app.post("/sites/<site_id>/refresh")
+    def refresh_site(site_id):
+        user = require_user()
+        if not csrf_ok():
+            return rejected(400)
+        row = own_site(user["id"], site_id)
+        if row is None:
+            return rejected(400)
+        result = poke_site(g.db, row["id"], timeout=20)
+        note = "checked" if result == "ok" else ("nocheck" if result == "missing" else "nocontact")
+        return redirect("/?note=" + note)
+
+    @app.post("/sites/update-all")
+    def update_all():
+        user = require_user()
+        if not csrf_ok():
+            return rejected(400)
+        if not limit("stepup:" + str(user["id"]), 8, 10):
+            return redirect("/?note=limited")
+        typed = request.form.get("code", "").strip().replace(" ", "")
+        secret = g.db.execute("SELECT totp_secret FROM users WHERE id = %s", (user["id"],)).fetchone()
+        if secret is None or (not totp_matches(secret["totp_secret"], typed) and not use_recovery(user["id"], typed)):
+            g.db.rollback()
+            return redirect("/?note=code")
+        rows = g.db.execute(
+            "SELECT id, revoked_at, public_key FROM sites WHERE user_id = %s",
+            (user["id"],),
+        ).fetchall()
+        queued = []
+        waiting = 0
+        for row in rows:
+            if row["revoked_at"] is not None or not row["public_key"]:
+                continue
+            result = insert_command(g.db, user["id"], row["id"], "update", "{}")
+            if result == "queued":
+                queued.append(row["id"])
+            elif result == "waiting":
+                waiting += 1
+        g.db.commit()
+        for site_id in queued:
+            poke_later(site_id)
+        return redirect("/?note=updated&queued={}&waiting={}".format(len(queued), waiting))
 
     @app.get("/sites/<site_id>/revoke")
     def revoke_confirm(site_id):
@@ -899,6 +946,9 @@ def logout_form():
 def flash_text():
     notes = {
         "queued": "Command queued. The site picks it up on its next check, about every five minutes.",
+        "checked": "The site checked in.",
+        "nocheck": "That site has not checked in yet. Open its Central tab once.",
+        "nocontact": "The site did not answer.",
         "waiting": "This site already has a command waiting.",
         "code": "That authenticator code did not match.",
         "limited": "Try again in a few minutes.",
@@ -915,6 +965,22 @@ def flash_text():
         "mail": "The report could not be sent.",
     }
     return notes.get(request.args.get("note", ""), "")
+
+
+def summary_notice():
+    if request.args.get("note") != "updated":
+        return flash_text()
+    try:
+        queued = int(request.args.get("queued", "0"))
+        waiting = int(request.args.get("waiting", "0"))
+    except ValueError:
+        return flash_text()
+    if queued < 0 or waiting < 0 or queued > 100 or waiting > 100:
+        return flash_text()
+    text = "Queued an update for {} sites.".format(queued)
+    if waiting:
+        text += " {} already had a command waiting.".format(waiting)
+    return text
 
 
 def central_public():
@@ -1153,7 +1219,7 @@ SHORT_SCHEDULE = {
 }
 
 
-def summary_body(user):
+def summary_body(user, notice=""):
     rows = g.db.execute(
         """
         SELECT id, label, address, public_key, revoked_at, last_report, last_report_at, catalog, catalog_at
@@ -1184,14 +1250,24 @@ def summary_body(user):
         '<div class="stat ok"><b>{}</b><span>Current</span></div>'
         '</div>'
     ).format(len(rows), len(attention), len(current))
+    banner = Markup("")
+    if notice:
+        kind = "oknote" if notice == "The site checked in." or notice.startswith("Queued an update") else "bad"
+        banner = Markup('<p class="{}">{}</p>').format(kind, notice)
+    update_all = Markup(
+        '<form method="post" action="/sites/update-all" class="update-all">'
+        '<p class="meta">Update every connected site to the newest Vault Warp release on GitHub. A site already on that release stays as it is.</p>'
+        '{}<div class="add-line"><input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Authenticator code" required>'
+        '<button type="submit">Update all sites</button></div></form>'
+    ).format(csrf_input())
     body = Markup("").join(summary_row(row, data, True) for row, data in attention)
     body += Markup("").join(summary_row(row, data, False) for row, data in current)
     body += Markup("").join(summary_row(row, data, False) for row, data in revoked)
     table = Markup(
-        '<table class="summary"><tr><th>Site</th><th>Status</th><th>Last backup</th><th>Schedule</th><th>Keep</th></tr>{}</table>'
-        '<p class="meta">Keep is daily, weekly, monthly, yearly. Server and remote are both shown when they differ.</p>'
+        '<table class="summary"><tr><th>Site</th><th>Status</th><th>Last backup</th><th>Schedule</th><th>Keep</th><th></th></tr>{}</table>'
+        '<p class="meta">Keep is daily, weekly, monthly, yearly. Server and remote are both shown when they differ. Check now asks that site to report in and pull a waiting command.</p>'
     ).format(body)
-    return counts + table
+    return banner + update_all + counts + table
 
 
 def summary_row(row, data, problem):
@@ -1200,10 +1276,14 @@ def summary_row(row, data, problem):
     if when == "none yet":
         when = "None yet"
     admin = admin_link(row["address"])
+    if row["revoked_at"] is None and row["public_key"]:
+        check = Markup('<form method="post" action="/sites/{}/refresh">{}<button type="submit">Check now</button></form>').format(row["id"], csrf_input())
+    else:
+        check = Markup("")
     return Markup(
         '<tr class="{}"><td class="site"><a href="/sites?site={}">{}</a><span class="addr">{}{}</span></td>'
-        '<td>{}</td><td class="when">{}</td><td>{}</td><td class="keep">{}</td></tr>'
-    ).format(mark, row["id"], row["label"], row["address"] or "", admin, status_pill(row), when, summary_schedule(data), summary_keep(data))
+        '<td>{}</td><td class="when">{}</td><td>{}</td><td class="keep">{}</td><td>{}</td></tr>'
+    ).format(mark, row["id"], row["label"], row["address"] or "", admin, status_pill(row), when, summary_schedule(data), summary_keep(data), check)
 
 
 def summary_schedule(data):

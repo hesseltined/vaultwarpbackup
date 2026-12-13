@@ -2,7 +2,7 @@
 Author: Doug Hesseltine
 Created: 2026-12-12
 Modified: 2026-12-12
-Version: 1.0.2
+Version: 1.0.3
 
 A queued command asks the site to pull. The poke carries no command.
 The command is valid only when this server's key signed it.
@@ -188,17 +188,17 @@ def _poke_thread(site_id):
         conn.close()
 
 
-def poke_site(conn, site_id):
+def poke_site(conn, site_id, timeout=8):
     row = conn.execute(
         "SELECT address, wake_url, wake_token, revoked_at FROM sites WHERE id = %s",
         (site_id,),
     ).fetchone()
     if row is None or row["revoked_at"] is not None:
-        return
+        return "missing"
     url = wake_target(row["address"], row["wake_url"])
     token = row["wake_token"] or ""
     if url == "" or len(token) != 48:
-        return
+        return "missing"
     opener = urllib.request.build_opener(_NoRedirect)
     request = urllib.request.Request(
         url,
@@ -211,7 +211,10 @@ def poke_site(conn, site_id):
         },
     )
     try:
-        with opener.open(request, timeout=8) as response:
+        with opener.open(request, timeout=timeout) as response:
             response.read(64)
+            if response.status != 200:
+                return "fail"
     except (urllib.error.URLError, TimeoutError, OSError):
-        return
+        return "fail"
+    return "ok"
